@@ -6,6 +6,7 @@ import { openPending } from './editor.js';
 let items = [], opts = null, busy = false;
 const plural = (n) => (n === 1 ? '1 alteração' : `${n} alterações`);
 const here = () => items.filter((i) => i.ctx.id === opts.current());
+const risky = (i) => i.ctx.env === 'prod' || !i.ctx.env; // sem etiqueta, pode ser produção
 const label = (i) => `${i.kind}/${i.name}`;
 
 /** current(): id do contexto na tela; envTag(env); short(nome); onApplied([{ item, result }]). */
@@ -22,9 +23,10 @@ export const pendingFor = (ref) => items.find((i) => i.op === 'replace' && i.ctx
 
 /** Botão que só age no segundo clique. */
 function armed(text, ask, run) {
-  let on = false, t;
+  let on = false, t, at = 0;
   const b = h('button', { type: 'button', onclick: () => {
-    clearTimeout(t);
+    if (on && Date.now() - at < 600) return; // o segundo clique de um duplo clique não confirma
+    clearTimeout(t); at = Date.now();
     if (on) { on = false; b.textContent = text; run(); return; }
     on = true; b.textContent = ask;
     t = setTimeout(() => { on = false; b.textContent = text; }, 5000);
@@ -45,16 +47,20 @@ export function draw() {
 }
 
 async function discard(list) {
+  const inDialog = $('#dlg').open;
   for (const i of list) await post('pending/discard', { id: i.id }).catch((e) => toast(e.message));
   await refreshPending();
   toast(list.length === 1 ? 'Alteração descartada. O cluster não mudou.' : 'Alterações descartadas. O cluster não mudou.');
-  if ($('#dlg').open) details();
+  if (inDialog) details();
 }
 
 /** Aplica na ordem em que foram guardadas e para no primeiro erro, porque a próxima pode depender dela. */
 async function apply(list, sure) {
   if (busy) return;
-  if (!sure && list.some((i) => i.ctx.env === 'prod')) { details('Este cluster é de produção. Confira o que vai mudar e marque a confirmação para aplicar.'); return; }
+  if (!sure && list.some(risky)) {
+    details(`${list.some((i) => i.ctx.env === 'prod') ? 'Este cluster é de produção.' : 'O nome deste cluster não diz se ele é de produção.'} Confira o que vai mudar e marque a confirmação para aplicar.`);
+    return;
+  }
   busy = true; draw();
   const inDialog = $('#dlg').open;
   if (inDialog) $('#dlg .dbody').inert = true;
@@ -69,7 +75,9 @@ async function apply(list, sure) {
     toast(`Aplicado: ${done.map((d) => label(d.item)).join(', ')}`);
     opts.onApplied(done);
   }
-  if (error) details(`${error}${list.length > 1 ? `\n${done.length} de ${list.length} aplicadas. As demais continuam em memória.` : ''}`);
+  const failed = error && `${error}${list.length > 1 ? `\n${done.length} de ${list.length} aplicadas. As demais continuam em memória.` : ''}`;
+  if (failed && !inDialog && $('#dlg').open) toast(`${failed}\nO erro também está nos Detalhes.`); // há outro formulário aberto: não apaga o que foi digitado
+  else if (failed) details(failed);
   else if (inDialog) details();
 }
 
@@ -81,9 +89,9 @@ export async function details(message = '') {
   const mine = here(), list = [...mine, ...items.filter((i) => !mine.includes(i))];
   const msg = h('div', { role: 'status' });
   const say = (text) => { msg.className = text ? 'error' : ''; msg.textContent = text; };
-  const prod = list.some((i) => i.ctx.env === 'prod') && h('input', { type: 'checkbox' });
+  const prod = list.some(risky) && h('input', { type: 'checkbox' });
   const go = (chosen) => {
-    if (prod && !prod.checked && chosen.some((i) => i.ctx.env === 'prod')) { say('Marque a confirmação de produção, embaixo, para aplicar.'); prod.focus(); return; }
+    if (prod && !prod.checked && chosen.some(risky)) { say('Marque a confirmação, embaixo, para aplicar.'); prod.focus(); return; }
     say(''); apply(chosen, true);
   };
   const card = (i) => {
@@ -99,7 +107,7 @@ export async function details(message = '') {
   dlg.replaceChildren(
     h('div.dhead', null, h('div', null, h('span.dim', null, 'Ainda não aplicadas no cluster'), h('h2', null, `${plural(items.length)} em memória`)), h('span.grow'), h('button', { type: 'button', ariaLabel: 'Fechar', onclick: () => { if (!busy) dlg.close(); } }, '✕')),
     h('div.dbody', null, list.map(card)), msg,
-    h('div.dfoot', null, prod && h('label', null, prod, 'Confirmo aplicar em produção'), h('span.grow'), mine.length > 1 && h('button.primary', { type: 'button', onclick: () => go(mine) }, `Aplicar as ${mine.length} deste cluster`)));
+    h('div.dfoot', null, prod && h('label', null, prod, list.some((i) => i.ctx.env === 'prod') ? 'Confirmo aplicar em produção' : 'Conferi que este é o cluster certo'), h('span.grow'), mine.length > 1 && h('button.primary', { type: 'button', onclick: () => go(mine) }, `Aplicar as ${mine.length} deste cluster`)));
   dlg.oninput = null; dlg.oncancel = (e) => { if (busy) e.preventDefault(); }; dlg.onkeydown = null;
   dlg.onclose = () => { if (!dlg.open) dlg.replaceChildren(); };
   if (!dlg.open) dlg.showModal();

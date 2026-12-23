@@ -1,4 +1,4 @@
-import { $, api, h, store, toast } from './ui.js';
+import { $, api, h, key, store, toast } from './ui.js';
 import { compile, getField, levelOf, parseFields, stripAnsi, term } from './filter.js';
 
 const BUFFER = 20000; // linhas guardadas
@@ -159,7 +159,7 @@ export function logView(ref, root) {
     es?.close();
     entries = []; total = 0; pending = 0; notice.textContent = '';
     redraw(); drawFields();
-    const p = new URLSearchParams({ ctx: ref.ctx, gv: ref.gv, resource: ref.resource, ns: ref.ns, name: ref.name, container: container.value, tail: tail.value, since: since.value, previous: prev.checked ? '1' : '' });
+    const p = new URLSearchParams({ key: key(), ctx: ref.ctx, gv: ref.gv, resource: ref.resource, ns: ref.ns, name: ref.name, container: container.value, tail: tail.value, since: since.value, previous: prev.checked ? '1' : '' });
     const mine = es = new EventSource(`/api/logs?${p}`);
     const on = (ev, fn) => mine.addEventListener(ev, (m) => { if (alive && es === mine) fn(JSON.parse(m.data)); });
     on('lines', onLines);

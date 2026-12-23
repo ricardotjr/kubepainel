@@ -77,13 +77,13 @@ Extraia o zip inteiro e abra `Kubepainel.exe`; ele precisa dos arquivos que est�
 npm start
 ```
 
-Abra http://localhost:7070. Requer Node 22+ e `kubectl` no PATH. `Ctrl+C` encerra o painel e todos os port-forwards.
+Abra o link que aparece no terminal. Ele traz uma chave, que muda a cada início; sem ela o painel não responde. Depois da primeira vez, http://127.0.0.1:7070 funciona no mesmo navegador até o painel reiniciar. Requer Node 22+ e `kubectl` no PATH. `Ctrl+C` encerra o painel e todos os port-forwards.
 
 ## Contextos
 
 O painel lê `~/.kube/config`, `~/.kube/*.yaml`, `~/.kube/configs/` e `~/.kube/kubie/` (`.yml` ou `.yaml`). Copie um arquivo novo para lá e ele aparece ao abrir a lista de contextos.
 
-A etiqueta (dev, pré-produção, produção) vem do nome do contexto e do arquivo. Clusters de produção ganham uma faixa vermelha no topo.
+A etiqueta (dev, pré-produção, produção) vem do nome do contexto; se ele não disser o ambiente, vale o nome do arquivo. Clusters de produção ganham uma faixa vermelha no topo.
 
 No seletor de namespace, a estrela `☆` define o padrão daquele contexto. Essa escolha fica salva no navegador.
 
@@ -145,8 +145,13 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 
 - As consultas passam por um `kubectl proxy` que recusa POST, PUT, PATCH e DELETE. O painel só grava quando você clica em Aplicar (`kubectl create` ou `kubectl replace`), com as permissões do seu usuário; não existe rota que grave sem passar pela memória. Ele não apaga recursos.
 - Atende somente em `127.0.0.1` e recusa pedidos vindos de outros sites.
+- Só responde a quem abriu o link com a chave da execução atual. Outros usuários e programas do computador não conseguem consultar nem alterar nada pelo painel. Os apps cuidam da chave sozinhos.
+- Antes de aplicar uma alteração ou religar um port-forward, confere se o contexto ainda aponta para o mesmo cluster.
+- Um port-forward aberto atende qualquer programa deste computador, como no `kubectl port-forward`. Encerre o que não estiver usando.
 - Alterações em memória ficam só no processo do servidor, nunca em disco. Nos detalhes, valores de Secret aparecem ocultos.
-- Valores de Secret não chegam à tela até você clicar no 👁 da linha.
+- Valores de Secret não chegam à tela até você clicar no 👁 da linha. O Describe de um Secret mostra só as chaves e o tamanho.
+- Aplicar em produção, ou em um cluster cujo nome não diz o ambiente, pede uma confirmação a mais.
+- Se o servidor for morto à força (`kill -9`), um `kubectl` de port-forward pode continuar aberto. Encerre-o pelo sistema.
 
 ## Configuração
 
@@ -161,8 +166,8 @@ Não há `npm install`: o projeto não tem dependências.
 
 | Comando | O que faz |
 | --- | --- |
-| `npm start` | roda o painel em http://localhost:7070 |
-| `npm run dev` | igual, e reinicia o servidor quando `server.mjs` ou `lib/` mudam |
+| `npm start` | roda o painel e mostra o link para abrir |
+| `npm run dev` | igual, e reinicia o servidor quando `server.mjs` ou `lib/` mudam, mantendo o link |
 | `npm test` | roda os testes (precisa do `kubectl`, mas não de um cluster) |
 | `npm run build` | gera o app do macOS e o pacote do Ubuntu amd64 |
 | `npm run build:mac` | gera só `dist/Kubepainel.app` |
@@ -172,7 +177,7 @@ Não há `npm install`: o projeto não tem dependências.
 
 ### Fazer uma mudança e gerar os apps
 
-1. Rode `npm run dev` e abra http://localhost:7070. Mudanças em `public/` aparecem ao recarregar a página. Com `npm start`, mudanças em `server.mjs` ou `lib/` só valem depois de reiniciar; a tela avisa quando isso falta. O reinício do servidor encerra os port-forwards abertos.
+1. Rode `npm run dev` e abra o link do terminal. Mudanças em `public/` aparecem ao recarregar a página. Com `npm start`, mudanças em `server.mjs` ou `lib/` só valem depois de reiniciar; a tela avisa quando isso falta. O reinício do servidor encerra os port-forwards abertos.
 2. Rode `npm test`.
 3. Rode `npm run build` e instale o que saiu em `dist/`. No Mac, encerre o app aberto com `Cmd+Q` antes de substituir.
 
@@ -190,6 +195,8 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/write.mjs` | criação, edição e ocultação de Secrets |
 | `lib/pending.mjs` | alterações em memória: guardar, aplicar e reverter |
 | `lib/kubectl.mjs` | execução do kubectl |
+| `lib/json.mjs` | JSON sem perder números grandes |
+| `dev.mjs` | reinício automático do `npm run dev` |
 | `public/app.js` | telas de contexto, lista e detalhe |
 | `public/groups.js`, `public/help.js` | grupos e ajuda do menu lateral |
 | `public/forms.js` | campos dos formulários e como viram manifesto |
@@ -206,4 +213,4 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 
 Arquivos novos em `lib/` e `public/` entram nos apps sozinhos. Um arquivo novo na raiz precisa ser incluído em `macos/build.sh`, `linux/build.mjs` e `windows/build.mjs`.
 
-Para atualizar o Node embutido: no Mac, o build usa o Node instalado (do nvm ou de nodejs.org; o do Homebrew não serve). No Ubuntu e no Windows, mude `NODE` e os checksums em `linux/build.mjs` e `windows/build.mjs`. No GitHub, mude `node-version` no workflow.
+Os apps levam um Node próprio, baixado de nodejs.org e conferido por checksum. Atualize quando sair versão de segurança: mude a versão e os checksums em `macos/build.sh`, `linux/build.mjs` e `windows/build.mjs`, e `node-version` no workflow. As actions do workflow são fixadas pelo hash do commit; ao atualizar, troque o hash e o comentário com a versão.

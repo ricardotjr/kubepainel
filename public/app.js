@@ -48,6 +48,7 @@ $('#ctxBtn').onclick = async (e) => {
 
 async function selectContext(ctx, want = {}) {
   closeDetail();
+  listSeq++; listBusy = false; // uma lista ainda a caminho é do cluster anterior
   const defaults = store.get('defaultNs', {});
   Object.assign(S, { ctx, ns: want.ns ?? defaults[ctx.id] ?? (ctx.namespace || 'default'), namespaces: [], kinds: [], data: null });
   store.set('lastCtx', ctx.id);
@@ -463,7 +464,7 @@ const PANES = {
       e.preventDefault(); err.hidden = true; go.disabled = true; go.textContent = 'Abrindo…';
       try {
         const f = await post('forwards', { ...ref, remotePort: Number(remote.value), localPort: Number(local.value) || 0 });
-        toast(`localhost:${f.localPort} ligado em ${ref.name}:${f.remotePort}`);
+        toast(`127.0.0.1:${f.localPort} ligado em ${ref.name}:${f.remotePort}`);
         await loadForwards(); $('#pfPanel').hidden = false;
       } catch (x) { err.textContent = x.message; err.hidden = false; }
       go.disabled = false; go.textContent = 'Abrir port-forward';
@@ -479,7 +480,7 @@ async function loadForwards() {
   const l = await api('forwards');
   $('#pfCount').textContent = l.length;
   $('#pfPanel').replaceChildren(h('b', null, 'Port-forwards'), ...(l.length ? l.map((f) => h('div.pf', null,
-    h('div', null, h('div', null, f.status === 'ativo' ? h('a', { href: `http://localhost:${f.localPort}`, target: '_blank', rel: 'noreferrer' }, `localhost:${f.localPort}`) : `localhost:${f.localPort}`, ` → ${f.name}:${f.remotePort} `, h('span', { className: f.status === 'ativo' ? 'good' : f.status === 'falhou' ? 'bad' : 'warnc' }, f.status)),
+    h('div', null, h('div', null, f.status === 'ativo' ? h('a', { href: `http://127.0.0.1:${f.localPort}`, target: '_blank', rel: 'noreferrer' }, `127.0.0.1:${f.localPort}`) : `127.0.0.1:${f.localPort}`, ` → ${f.name}:${f.remotePort} `, h('span', { className: f.status === 'ativo' ? 'good' : f.status === 'falhou' ? 'bad' : 'warnc' }, f.status)),
       h('div.dim', null, `${short(f.ctxName)} · ${f.ns} `, envTag(f.env)), f.error && h('div.warnc', null, f.error)),
     h('button', { onclick: () => post('forwards/stop', { id: f.id }).then(loadForwards, (e) => toast(e.message)) }, 'Encerrar')))
     : [h('div.empty', null, 'Nenhum aberto. Selecione um pod, service ou deployment e use a aba Port-forward.')]));

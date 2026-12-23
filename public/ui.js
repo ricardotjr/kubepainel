@@ -1,3 +1,17 @@
+// A chave chega no link (#key=…) e fica só neste navegador, nesta porta. Sai do endereço para não ir parar em prints e favoritos.
+function takeKey() {
+  const given = new URLSearchParams(location.hash.slice(1));
+  if (!given.has('key')) return false;
+  localStorage.setItem('kp:key', given.get('key'));
+  given.delete('key');
+  history.replaceState(null, '', `${location.pathname}${given.size ? `#${given}` : ''}`);
+  return true;
+}
+takeKey();
+// Servidor reiniciado com a página aberta: o link novo só muda o trecho depois do #, e o navegador não recarrega sozinho.
+addEventListener('hashchange', () => { if (takeKey()) location.reload(); });
+export const key = () => localStorage.getItem('kp:key') ?? '';
+
 export const $ = (s, r = document) => r.querySelector(s);
 
 /** h('div.cls', {props}, ...filhos): texto sempre entra como texto, nunca como HTML. */
@@ -15,10 +29,10 @@ export function h(tag, props, ...kids) {
 
 export async function api(path, params = {}, signal) {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== null));
-  return read(await fetch(`/api/${path}?${q}`, { signal }).catch(offline));
+  return read(await fetch(`/api/${path}?${q}`, { signal, headers: { 'X-Kubepainel': key() } }).catch(offline));
 }
 export async function post(path, body) {
-  return read(await fetch(`/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(offline));
+  return read(await fetch(`/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kubepainel': key() }, body: JSON.stringify(body) }).catch(offline));
 }
 function offline(e) {
   if (e.name === 'AbortError') throw e;

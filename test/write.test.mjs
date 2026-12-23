@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LAST, MASK, decode, mask, toObject, unmask } from '../lib/write.mjs';
+import { LAST, MASK, decode, describeSecret, mask, toObject, unmask } from '../lib/write.mjs';
 import { formFor, manifest } from '../public/forms.js';
 
 const live = () => ({ metadata: { annotations: { [LAST]: 'orig' } }, data: { a: 'YQ==', b: 'Yg==' } });
@@ -41,4 +41,10 @@ test('formulários geram o manifesto', () => {
 test('YAML vira objeto sem cluster nem kubeconfig', async () => {
   assert.deepEqual(await toObject('apiVersion: x.io/v1\nkind: Foo\nmetadata: {name: a}\nspec: {b: 1}\n'), { apiVersion: 'x.io/v1', kind: 'Foo', metadata: { name: 'a' }, spec: { b: 1 } });
   await assert.rejects(toObject('a: ['), /YAML inválido/);
+});
+test('describe de Secret mostra só chave e tamanho', () => {
+  const text = 'Name: s\nType: kubernetes.io/service-account-token\n\nData\n====\ntoken:  valor-aberto\nca.crt: 3 bytes\n';
+  const out = describeSecret(text, { data: { token: Buffer.from('valor-aberto').toString('base64') } });
+  assert.match(out, /^Name: s\n/); assert.match(out, /token: {2}12 bytes/); assert.doesNotMatch(out, /valor-aberto/);
+  assert.doesNotMatch(describeSecret('formato novo\ntoken: valor-aberto', { data: {} }), /valor-aberto/);
 });

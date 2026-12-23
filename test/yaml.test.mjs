@@ -27,3 +27,11 @@ test('ambiente pelo nome', () => {
   assert.equal(envOf('estoque-sul-dev'), 'dev');
   assert.equal(envOf('produto-x'), '');
 });
+
+test('caracteres invisíveis só entram escapados', () => {
+  for (const s of ['x\u2028  outra: valor\nz', 'abc\u0085def', 'a\u0001b', 'a\u007fb', 'ab\ufffec', 'a\u2029b']) {
+    const line = toYAML({ k: s });
+    assert.match(line, /^k: "[\x20-\x7e]*"\n$/);
+    assert.equal(JSON.parse(line.slice(3)), s);
+  }
+});

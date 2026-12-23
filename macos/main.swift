@@ -8,6 +8,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     var server: Process?
     var serverInput: Pipe? // fechado pelo sistema se o app cair, o que encerra o servidor
     var origin: URL?
+    var key = "" // o servidor só atende quem a apresenta
     var quitting = false
     var crashes: [Date] = []
     var titleObserver: NSKeyValueObservation?
@@ -63,9 +64,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             let data = h.availableData
             if data.isEmpty { h.readabilityHandler = nil; return }
             guard let text = String(data: data, encoding: .utf8),
-                  let r = text.range(of: #"http://localhost:\d+"#, options: .regularExpression),
+                  let r = text.range(of: #"http://127\.0\.0\.1:\d+/#key=\w+"#, options: .regularExpression),
                   let url = URL(string: String(text[r])) else { return }
-            DispatchQueue.main.async { self?.origin = url; self?.web.load(URLRequest(url: url)) }
+            let key = url.fragment()?.replacing("key=", with: "") ?? ""
+            DispatchQueue.main.async { self?.origin = URL(string: "http://127.0.0.1:\(url.port ?? 0)"); self?.key = key; self?.web.load(URLRequest(url: url)) }
         }
         p.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async {
@@ -95,14 +97,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 
     // As alterações em memória vivem no servidor e se perdem ao encerrar.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let n = pendingCount()
+        let known = pendingCount(), n = known ?? 0
         #if SELFTEST
         try? "\(n)".write(toFile: "\(ProcessInfo.processInfo.environment["SELFTEST_OUT"]!)/pendentes.txt", atomically: true, encoding: .utf8)
         return .terminateNow
         #else
-        guard n > 0 else { return .terminateNow }
+        guard known == nil || n > 0 else { return .terminateNow }
         let a = NSAlert()
-        a.messageText = n == 1 ? "Há 1 alteração não aplicada" : "Há \(n) alterações não aplicadas"
+        a.messageText = known == nil ? "Não consegui conferir se há alterações não aplicadas" : n == 1 ? "Há 1 alteração não aplicada" : "Há \(n) alterações não aplicadas"
         a.informativeText = "Se encerrar agora, o que está em memória será perdido. O cluster não muda."
         a.addButton(withTitle: "Voltar")
         a.addButton(withTitle: "Encerrar mesmo assim")
@@ -112,11 +114,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         #endif
     }
 
-    func pendingCount() -> Int {
+    /// nil quando o servidor não respondeu: na dúvida, pergunta antes de encerrar.
+    func pendingCount() -> Int? {
         guard let origin, server?.isRunning == true else { return 0 }
         let done = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var n = 0
-        URLSession.shared.dataTask(with: URLRequest(url: origin.appending(path: "api/pending"), timeoutInterval: 2)) { data, _, _ in
+        nonisolated(unsafe) var n: Int?
+        var request = URLRequest(url: origin.appending(path: "api/pending"), timeoutInterval: 2)
+        request.setValue(key, forHTTPHeaderField: "X-Kubepainel")
+        URLSession.shared.dataTask(with: request) { data, _, _ in
             if let data, let list = try? JSONSerialization.jsonObject(with: data) as? [Any] { n = list.count }
             done.signal()
         }.resume()

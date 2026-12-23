@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readdirSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
@@ -7,15 +8,23 @@ import { apiPath, closeAll, getJSON } from './lib/cluster.mjs';
 import { relatedPods, streamLogs } from './lib/logs.mjs';
 import { listForwards, startForward, stopAll, stopForward } from './lib/forwards.mjs';
 import { kubectl } from './lib/kubectl.mjs';
+import { stringify } from './lib/json.mjs';
 import * as pending from './lib/pending.mjs';
-import { decode, isSecret, mask } from './lib/write.mjs';
+import { decode, describeSecret, isSecret, mask } from './lib/write.mjs';
 import { toYAML } from './public/yaml.js';
 
 // Dentro do app do macOS: porta própria, com alternativas, e o servidor morre junto com a janela.
 const IN_APP = process.env.KUBEPAINEL_APP === '1';
 const FIRST_PORT = Number(process.env.PORT || (IN_APP ? 47070 : 7070));
 let port = FIRST_PORT;
-const allowedHost = (h) => h === `localhost:${port}` || h === `127.0.0.1:${port}`;
+// Sempre 127.0.0.1, nunca "localhost": esse nome também vale para ::1, onde outro usuário poderia pôr uma página falsa.
+const allowedHost = (h) => h === `127.0.0.1:${port}`;
+// Outros usuários e programas desta máquina também alcançam o 127.0.0.1: a API só atende quem abriu o link com a chave.
+// Não é cookie porque cookies de localhost vão para qualquer porta, inclusive a de um port-forward.
+const KEY = /^\w{32,}$/.test(process.env.KUBEPAINEL_KEY ?? '') ? process.env.KUBEPAINEL_KEY : randomBytes(24).toString('hex');
+delete process.env.KUBEPAINEL_KEY; // o kubectl e seus plugins não precisam dela
+const digest = (s) => createHash('sha256').update(String(s ?? '')).digest();
+const knowsKey = (given) => timingSafeEqual(digest(given), digest(KEY));
 const PUBLIC = join(import.meta.dirname, 'public');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -43,7 +52,7 @@ function refOf(q, needName = true) {
 const kindCache = new Map();
 async function kinds(ctx, refresh) {
   const hit = kindCache.get(ctx.id);
-  if (hit && !refresh && Date.now() - hit.at < 10 * 60_000) return hit.list;
+  if (hit && !refresh && hit.server === ctx.server && Date.now() - hit.at < 10 * 60_000) return hit.list;
   const target = ['--kubeconfig', ctx.file, '--context', ctx.name];
   const query = kubectl(['api-resources', ...target, '--verbs=list', '--no-headers', '-o', 'wide', '--request-timeout=15s'], { timeout: 40_000 })
     .then((r) => r.stdout, (e) => e.stdout || ''); // uma API quebrada não esconde as demais
@@ -60,7 +69,7 @@ async function kinds(ctx, refresh) {
     return [{ resource: t[0], short: i === 3 ? t[1] : '', gv: t[i - 1], namespaced: t[i] === 'true', kind: t[i + 1], create: /\bcreate\b/.test(t[i + 2] ?? ''), update: /\bupdate\b/.test(t[i + 2] ?? '') }];
   });
   if (!list.length) throw bad('O cluster não informou nenhum tipo de recurso. Seu usuário tem permissão de leitura?', 502);
-  kindCache.set(ctx.id, { at: Date.now(), list });
+  kindCache.set(ctx.id, { server: ctx.server, at: Date.now(), list });
   return list;
 }
 
@@ -128,12 +137,15 @@ const GET = {
   '/api/describe': async (q, ctx) => {
     const ref = refOf(q);
     const [group, version] = ref.gv.includes('/') ? ref.gv.split('/') : ['', ref.gv];
+    let text;
     const type = group ? `${ref.resource}.${version}.${group}` : ref.resource;
     try {
       const { stdout } = await kubectl(['describe', '--kubeconfig', ctx.file, '--context', ctx.name,
         ...(ref.ns ? ['-n', ref.ns] : []), type, ref.name], { timeout: 40_000 });
-      return { text: stdout };
+      text = stdout;
     } catch (e) { throw bad((e.stderr || e.message).trim(), 502); }
+    // O kubectl mostra aberto o token de uma ServiceAccount.
+    return { text: isSecret(ref) ? describeSecret(text, await getJSON(ctx, apiPath(ref))) : text };
   },
   '/api/events': async (q, ctx) => {
     if (!q.name) {
@@ -188,7 +200,13 @@ async function logs(req, res, q) {
   const ac = new AbortController();
   res.on('close', () => ac.abort());
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
-  const send = (ev, data) => { if (!res.writableEnded && !ac.signal.aborted) res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); };
+  let dropped = 0;
+  const send = (ev, data) => {
+    if (res.writableEnded || ac.signal.aborted) return;
+    if (ev === 'lines' && res.writableLength > 32e6) { dropped += data.length; return; } // a tela não acompanha: não acumula sem fim
+    res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
+    if (dropped && ev === 'lines') { const n = dropped; dropped = 0; send('notice', `${n} linhas puladas: o log chega mais rápido do que a tela mostra.`); }
+  };
   const beat = setInterval(() => res.write(': ok\n\n'), 20_000);
   try {
     await streamLogs(ctx, ref, {
@@ -200,6 +218,7 @@ async function logs(req, res, q) {
 
 async function body(req) {
   let s = '';
+  req.setEncoding('utf8'); // sem isto, um acento dividido entre dois pedaços se perde
   for await (const c of req) { s += c; if (s.length > 3_000_000) throw bad('Corpo grande demais', 413); }
   try { return JSON.parse(s); } catch { throw bad('JSON inválido'); }
 }
@@ -207,16 +226,22 @@ async function body(req) {
 const server = http.createServer(async (req, res) => {
   const json = (status, data) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(data));
+    res.end(stringify(data));
   };
   try {
     // Só o próprio app fala com a API: barra DNS rebinding e pedidos de outros sites.
+    if (req.method === 'GET' && req.url === '/' && req.headers.host === `localhost:${port}`) {
+      res.writeHead(302, { Location: `http://127.0.0.1:${port}/`, 'Cache-Control': 'no-store' });
+      return res.end();
+    }
     if (!allowedHost(req.headers.host)) throw bad('Host não permitido', 403);
     const url = new URL(req.url, `http://${req.headers.host}`);
     const q = Object.fromEntries(url.searchParams);
     if (url.pathname.startsWith('/api/')) {
       const site = req.headers['sec-fetch-site'];
       if (site && site !== 'same-origin' && site !== 'none') throw bad('Origem não permitida', 403);
+      // O log usa EventSource, que não envia cabeçalhos.
+      if (!knowsKey(req.headers['x-kubepainel'] ?? (url.pathname === '/api/logs' ? q.key : ''))) throw bad('Abra o kubepainel pelo link que aparece no terminal ao iniciar.', 401);
       if (req.method === 'POST') {
         if (req.headers.origin !== `http://${req.headers.host}` || !req.headers['content-type']?.startsWith('application/json')) throw bad('Origem não permitida', 403);
         const h = Object.hasOwn(POST, url.pathname) && POST[url.pathname];
@@ -234,7 +259,7 @@ const server = http.createServer(async (req, res) => {
     const data = await readFile(join(PUBLIC, file)).catch(() => { throw bad('Não encontrado', 404); });
     res.writeHead(200, {
       'Content-Type': `${TYPES[extname(file)] ?? 'application/octet-stream'}; charset=utf-8`, 'Cache-Control': 'no-cache',
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'", 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff',
     });
     res.end(data);
   } catch (e) {
@@ -249,11 +274,12 @@ server.on('error', (e) => {
   console.error(e.code === 'EADDRINUSE' ? `A porta ${port} já está em uso. Tente: PORT=${port + 1} npm start` : e.message);
   closeAll(); process.exit(1);
 });
-server.on('listening', () => console.log(`kubepainel em http://localhost:${port}`));
+server.on('listening', () => console.log(`kubepainel em http://127.0.0.1:${port}/#key=${KEY}`));
 listen();
 
 let closing = false;
 const shutdown = () => { if (closing) return; closing = true; stopAll(); closeAll(); process.exit(0); };
+process.on('exit', () => { stopAll(); closeAll(); }); // também quando um erro inesperado derruba o servidor
 let warned = false;
 process.on('SIGINT', () => { // Ctrl+C no terminal
   if (!pending.count() || warned) return shutdown();

@@ -13,11 +13,12 @@ let uid = 0;
 /** Janela comum: protege o que foi digitado, valida no cluster e guarda em memória. Nunca grava no cluster. */
 function dialog({ ctx, env, title, send, onDone }) {
   const dlg = $('#dlg'), body = h('div.dbody'), msg = h('div', { role: 'status' });
-  let dirty = false, asked = null, busy = false;
+  let dirty = false, asked = null, askedAt = 0, busy = false;
   const say = (text, cls = 'error') => { msg.className = text ? cls : ''; msg.textContent = text; };
   /** Descartar algo pede um segundo clique. */
   const twice = (key, needed, text, run) => {
-    if (needed && asked !== key) { asked = key; say(text, 'note'); return; }
+    if (needed && asked !== key) { asked = key; askedAt = Date.now(); say(text, 'note'); return; }
+    if (needed && Date.now() - askedAt < 600) return; // um duplo clique não confirma
     asked = null; say(''); run();
   };
   const close = () => { if (!busy) twice('close', dirty, 'O que você digitou será perdido. Feche de novo para confirmar.', () => dlg.close()); };
@@ -43,7 +44,7 @@ function dialog({ ctx, env, title, send, onDone }) {
     body, msg,
     h('div.dfoot', null, h('span.dim', null, 'Só vai para o cluster quando você aplicar.'), h('span.grow'), check, go));
   dlg.oninput = () => { dirty = true; asked = null; };
-  dlg.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  dlg.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) close(); } };
   dlg.oncancel = (e) => e.preventDefault();
   dlg.onclose = () => { if (!dlg.open) dlg.replaceChildren(); }; // não deixa senhas na página; o evento atrasa e a janela pode já ter reaberto
   if (!dlg.open) dlg.showModal();
@@ -136,7 +137,14 @@ function curated(fields, lists) {
 }
 
 // ---------- campos a partir do esquema do cluster ----------
-const readJSON = (text, name) => { try { return JSON.parse(text); } catch { throw new Error(`O campo ${name} precisa ser um JSON válido.`); } };
+const readJSON = (text, name) => {
+  let big = false, v;
+  try { v = JSON.parse(text, (_, x) => { if (Number.isInteger(x) && !Number.isSafeInteger(x)) big = true; return x; }); } catch { throw new Error(`O campo ${name} precisa ser um JSON válido.`); }
+  if (big) throw new Error(`O campo ${name} tem um número grande demais para o formulário. Preencha pela aba YAML.`);
+  return v;
+};
+/** Inteiro exato: além de 2^53 o Number arredondaria. */
+const whole = (v) => (Number.isSafeInteger(Number(v)) || !/^-?\d+$/.test(v) ? Number(v) : BigInt(v));
 const empty = (v) => v === undefined || v === '';
 function schemaField(name, raw, req, defs, lists) {
   const s = resolve(raw, defs), kind = shape(s);
@@ -154,8 +162,8 @@ function schemaField(name, raw, req, defs, lists) {
   }
   if (kind === 'enum') return simple({ options: [['', ph || '—'], ...s.enum.map((e) => [String(e), String(e)])] }, (v) => s.enum.find((e) => String(e) === v));
   if (kind === 'boolean') return simple({ options: [['', ph || '—'], ['true', 'sim'], ['false', 'não']] }, (v) => v === 'true');
-  if (kind === 'integer' || kind === 'number') return simple({ type: 'number', step: kind === 'number' ? 'any' : undefined }, Number);
-  if (kind === 'intOr') return simple({}, (v) => (/^-?\d+$/.test(v) ? Number(v) : v));
+  if (kind === 'integer' || kind === 'number') return simple({ type: 'number', step: kind === 'number' ? 'any' : undefined }, whole);
+  if (kind === 'intOr') return simple({}, (v) => (/^-?\d+$/.test(v) ? whole(v) : v));
   if (kind === 'string') return simple(/^(data|value|script|content|body)$/i.test(name) ? { type: 'area' } : {}, String);
   if (kind === 'map') {
     const r = rowsField({ cols: [{ k: 'k', ph: 'nome' }, { k: 'v', ph: 'valor' }] }, lists);
@@ -164,7 +172,7 @@ function schemaField(name, raw, req, defs, lists) {
   if (kind === 'array') {
     const item = resolve(s.items ?? {}, defs), type = shape(item);
     if (['string', 'integer', 'number', 'intOr', 'enum'].includes(type)) {
-      return simple({ type: 'area', ph: 'um por linha' }, (v) => { const l = v.split('\n').map((x) => x.trim()).filter(Boolean); return l.length ? l.map((x) => ((type === 'integer' || type === 'number' || (type === 'intOr' && /^\d+$/.test(x))) ? Number(x) : x)) : undefined; });
+      return simple({ type: 'area', ph: 'um por linha' }, (v) => { const l = v.split('\n').map((x) => x.trim()).filter(Boolean); return l.length ? l.map((x) => ((type === 'integer' || type === 'number' || (type === 'intOr' && /^\d+$/.test(x))) ? whole(x) : x)) : undefined; });
     }
     if (type === 'object') {
       const list = [], box = h('div');

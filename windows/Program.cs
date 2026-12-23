@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -48,10 +49,11 @@ namespace Kubepainel
         // Só para o teste do build: grava o resultado neste arquivo e encerra.
         static readonly string Smoke = Environment.GetEnvironmentVariable("KUBEPAINEL_SMOKE");
 
-        readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
+        WebView2 web;
         readonly object logLock = new object();
         Process server;
         Uri origin;
+        string key = ""; // o servidor só atende quem a apresenta
         bool quitting, ready;
         List<DateTime> crashes = new List<DateTime>();
 
@@ -63,29 +65,43 @@ namespace Kubepainel
             ClientSize = new Size(1440, 900);
             MinimumSize = new Size(720, 480);
             StartPosition = FormStartPosition.CenterScreen;
-            Controls.Add(web);
             ThreadPool.RegisterWaitForSingleObject(open, (s, t) => OnUi(ShowAgain), null, Timeout.Infinite, false);
             Load += async (s, e) =>
             {
                 Rectangle area = Screen.FromControl(this).WorkingArea;
                 if (Width > area.Width || Height > area.Height) WindowState = FormWindowState.Maximized;
-                try
-                {
-                    Directory.CreateDirectory(Data);
-                    var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Data, "WebView2"));
-                    await web.EnsureCoreWebView2Async(env);
-                }
-                catch (WebView2RuntimeNotFoundException)
-                {
-                    if (Ask("Falta o WebView2 da Microsoft", "É o componente do Edge que mostra a tela do Kubepainel. Abrir a página de download?")) OpenOutside("https://developer.microsoft.com/microsoft-edge/webview2/");
-                    Quit();
-                    return;
-                }
-                catch (Exception x) { Fail("Não consegui abrir a janela", x.Message, null); return; }
-                SetupWeb();
+                if (!await OpenWeb()) return;
                 ready = true;
                 StartServer();
             };
+        }
+
+        /// Cria o componente que mostra a página; se ele cair, é chamado de novo, sem tocar no servidor.
+        async Task<bool> OpenWeb()
+        {
+            try
+            {
+                if (web != null) { Controls.Remove(web); web.Dispose(); }
+                web = new WebView2 { Dock = DockStyle.Fill };
+                Controls.Add(web);
+                Directory.CreateDirectory(Data);
+                var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Data, "WebView2"));
+                await web.EnsureCoreWebView2Async(env);
+            }
+            catch (WebView2RuntimeNotFoundException)
+            {
+                if (Ask("Falta o WebView2 da Microsoft", "É o componente do Edge que mostra a tela do Kubepainel. Abrir a página de download?")) OpenOutside("https://developer.microsoft.com/microsoft-edge/webview2/");
+                Quit();
+                return false;
+            }
+            catch (Exception x) { Fail("Não consegui abrir a janela", x.Message, null); return false; }
+            SetupWeb();
+            return true;
+        }
+
+        void ShowPage()
+        {
+            if (origin != null) web.CoreWebView2.Navigate(origin.GetLeftPart(UriPartial.Authority) + "/#key=" + key);
         }
 
         void OnUi(Action action)
@@ -140,18 +156,16 @@ namespace Kubepainel
         // Recarrega sozinho, mas não para sempre: 3 quedas em um minuto viram aviso.
         void OnPageCrash(object sender, CoreWebView2ProcessFailedEventArgs e)
         {
-            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
-            {
-                OnUi(() => Fail("O WebView2 parou", "Abra o Kubepainel de novo.", null));
-                return;
-            }
-            if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited) return;
+            // Caiu o navegador inteiro: o componente não serve mais e precisa ser recriado. O servidor e o que está em memória continuam.
+            bool whole = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
+            if (!whole && e.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited) return;
+            Action again = async () => { if (!whole) web.Reload(); else if (await OpenWeb()) ShowPage(); };
             crashes = crashes.Where(t => t > DateTime.UtcNow.AddMinutes(-1)).Concat(new[] { DateTime.UtcNow }).ToList();
             OnUi(() =>
             {
-                if (crashes.Count < 3) { web.Reload(); return; }
+                if (crashes.Count < 3) { again(); return; }
                 crashes.Clear();
-                Fail("A página do Kubepainel parou várias vezes", "Atualizar o Windows e o driver de vídeo costuma resolver.", () => web.Reload());
+                Fail("A página do Kubepainel parou várias vezes", "Atualizar o Windows e o driver de vídeo costuma resolver.", again);
             });
         }
 
@@ -179,11 +193,12 @@ namespace Kubepainel
             info.EnvironmentVariables["PATH"] = path;
             info.EnvironmentVariables["KUBEPAINEL_APP"] = "1";
             info.EnvironmentVariables.Remove("PORT");
+            info.EnvironmentVariables["NoDefaultCurrentDirectoryInExePath"] = "1"; // kubectl só do PATH, nunca da pasta atual
             var p = new Process { StartInfo = info, EnableRaisingEvents = true };
             p.OutputDataReceived += (s, e) =>
             {
-                Match m = Regex.Match(e.Data ?? "", @"http://localhost:\d+");
-                if (m.Success) OnUi(() => { origin = new Uri(m.Value); web.CoreWebView2.Navigate(m.Value); });
+                Match m = Regex.Match(e.Data ?? "", @"(http://127\.0\.0\.1:\d+)/#key=(\w+)");
+                if (m.Success) OnUi(() => { origin = new Uri(m.Groups[1].Value); key = m.Groups[2].Value; ShowPage(); });
             };
             p.ErrorDataReceived += (s, e) => Log(e.Data);
             p.Exited += (s, e) => OnUi(() =>
@@ -227,12 +242,14 @@ namespace Kubepainel
             catch (Exception x) when (x is InvalidOperationException || x is IOException || x is System.ComponentModel.Win32Exception) { } // já tinha saído
         }
 
+        /// -1 quando o servidor não respondeu: na dúvida, pergunta antes de encerrar.
         int Count(string what)
         {
             if (origin == null) return 0;
             try
             {
                 var req = (HttpWebRequest)WebRequest.Create(new Uri(origin, "/api/" + what));
+                req.Headers["X-Kubepainel"] = key;
                 req.Proxy = null; // nunca pelo proxy da rede
                 req.Timeout = req.ReadWriteTimeout = 2000;
                 using (var res = req.GetResponse())
@@ -242,7 +259,7 @@ namespace Kubepainel
                     return list == null ? 0 : list.Length;
                 }
             }
-            catch (Exception x) when (x is WebException || x is IOException || x is ArgumentException || x is InvalidOperationException) { return 0; }
+            catch (Exception x) when (x is WebException || x is IOException || x is ArgumentException || x is InvalidOperationException) { return -1; }
         }
 
         // ---------- fechar ----------
@@ -261,10 +278,11 @@ namespace Kubepainel
                 var what = new List<string>();
                 if (forwards > 0) what.Add(forwards == 1 ? "1 port-forward em uso" : forwards + " port-forwards em uso");
                 if (pending > 0) what.Add(pending == 1 ? "1 alteração não aplicada" : pending + " alterações não aplicadas");
+                if (pending < 0) what.Add("talvez alterações não aplicadas (o servidor não respondeu)");
                 if (what.Count > 0)
                 {
                     DialogResult answer = MessageBox.Show(this, "Há " + string.Join(" e ", what) + ".\n\nManter o Kubepainel em segundo plano?\n\n"
-                        + "Sim: fecha só a janela. Abra o Kubepainel de novo para voltar.\nNão: encerra tudo" + (pending > 0 ? " e perde o que está em memória" : "") + ".",
+                        + "Sim: fecha só a janela. Abra o Kubepainel de novo para voltar.\nNão: encerra tudo" + (pending != 0 ? " e perde o que está em memória" : "") + ".",
                         "Kubepainel", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                     if (answer != DialogResult.No)
                     {

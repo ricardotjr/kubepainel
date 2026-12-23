@@ -21,12 +21,13 @@ const child = spawn(node, [server], { env: { ...process.env, KUBEPAINEL_APP: '1'
 const exited = new Promise((ok) => child.on('exit', ok));
 const limit = setTimeout(() => { console.error('Demorou demais'); child.kill(); process.exit(1); }, 60_000);
 try {
-  const base = await new Promise((ok, no) => { child.stdout.on('data', (d) => { const m = /http:\/\/localhost:\d+/.exec(d); if (m) ok(m[0]); }); child.on('exit', () => no(new Error('o servidor não subiu'))); });
-  const get = async (p) => { const r = await fetch(base + p); assert.equal(r.status, 200, `${p}: ${r.status} ${r.ok ? '' : await r.text()}`); return r; };
+  const [base, key] = await new Promise((ok, no) => { child.stdout.on('data', (d) => { const m = /(http:\/\/127\.0\.0\.1:\d+)\/#key=(\w+)/.exec(d); if (m) ok(m.slice(1)); }); child.on('exit', () => no(new Error('o servidor não subiu'))); });
+  const get = async (p) => { const r = await fetch(base + p, { headers: { 'X-Kubepainel': key } }); assert.equal(r.status, 200, `${p}: ${r.status} ${r.ok ? '' : await r.text()}`); return r; };
   assert.match(await (await get('/')).text(), /kubepainel/);
   const { contexts } = await (await get('/api/contexts')).json();
   assert.deepEqual(contexts.map((c) => [c.name, c.env]), [['teste', 'dev']]);
   assert.deepEqual(await (await get(`/api/namespaces?ctx=${encodeURIComponent(contexts[0].id)}`)).json(), ['default', 'loja']);
+  assert.equal((await fetch(`${base}/api/contexts`)).status, 401, 'a API respondeu sem a chave');
   child.stdin.end(); // é assim que a janela encerra o servidor
   await exited;
   await assert.rejects(fetch(base));

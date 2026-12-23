@@ -27,7 +27,7 @@ class App(Gtk.Application):
     def __init__(self):
         # Id único: abrir de novo pelo menu só traz de volta a janela existente.
         super().__init__(application_id="local.kubepainel", flags=Gio.ApplicationFlags.FLAGS_NONE)
-        self.window = self.web = self.server = self.origin = None
+        self.window = self.web = self.server = self.origin = self.key = None
         self.quitting = False
         self.crashes = []
 
@@ -101,12 +101,12 @@ class App(Gtk.Application):
         what = []
         if forwards:
             what.append(f"{forwards} port-forward{'s' if forwards > 1 else ''} em uso")
-        if pending:
+        if pending or pending is None:
             what.append(self.pending_text(pending))
         if what and self.ask(
             f"Há {' e '.join(what)}",
             "Você pode fechar só a janela e reabrir depois pelo menu de aplicativos."
-            + (" Se encerrar, as alterações em memória serão perdidas." if pending else ""),
+            + (" Se encerrar, as alterações em memória serão perdidas." if pending != 0 else ""),
             "Manter em segundo plano", "Encerrar tudo",
         ):
             self.window.hide()
@@ -116,11 +116,13 @@ class App(Gtk.Application):
 
     @staticmethod
     def pending_text(n):
+        if n is None:
+            return "talvez alterações não aplicadas (o servidor não respondeu)"
         return f"{n} {'alterações não aplicadas' if n > 1 else 'alteração não aplicada'}"
 
     def ask_quit(self):
         pending = self.count("pending")
-        if not pending or not self.ask(f"Há {self.pending_text(pending)}", "Se encerrar, ela será perdida." if pending == 1 else "Se encerrar, elas serão perdidas.",
+        if pending == 0 or not self.ask(f"Há {self.pending_text(pending)}", "Se encerrar, ela será perdida." if pending == 1 else "Se encerrar, elas serão perdidas.",
                                        "Voltar", "Encerrar mesmo assim"):
             self.quit()
 
@@ -129,10 +131,10 @@ class App(Gtk.Application):
             return 0
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # nunca via proxy da rede
-            with opener.open(f"{self.origin}/api/{what}", timeout=2) as r:
+            with opener.open(urllib.request.Request(f"{self.origin}/api/{what}", headers={"X-Kubepainel": self.key}), timeout=2) as r:
                 return len(json.load(r))
         except (OSError, ValueError):
-            return 0
+            return None  # sem resposta: na dúvida, pergunta antes de encerrar
 
     def ask(self, title, detail, yes, no):
         d = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION, text=title)
@@ -167,15 +169,15 @@ class App(Gtk.Application):
 
     def watch(self, server):
         for line in server.stdout:
-            m = re.search(rb"http://localhost:\d+", line)
+            m = re.search(rb"(http://127\.0\.0\.1:\d+)/#key=(\w+)", line)
             if m:
-                GLib.idle_add(self.load, m.group().decode())
+                GLib.idle_add(self.load, m[1].decode(), m[2].decode())
         server.wait()
         GLib.idle_add(self.on_server_exit)
 
-    def load(self, origin):
-        self.origin = origin
-        self.web.load_uri(origin)
+    def load(self, origin, key):
+        self.origin, self.key = origin, key  # o servidor só atende quem apresenta a chave
+        self.web.load_uri(f"{origin}/#key={key}")
 
     def on_server_exit(self):
         if not self.quitting:
