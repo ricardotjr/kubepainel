@@ -1,0 +1,364 @@
+import { $, age, api, copy, h, picker, post, store, toast } from './ui.js';
+import { logView } from './logview.js';
+
+const GROUPS = [
+  ['Workloads', ['pods', 'deployments.apps', 'statefulsets.apps', 'daemonsets.apps', 'replicasets.apps', 'jobs.batch', 'cronjobs.batch', 'horizontalpodautoscalers.autoscaling']],
+  ['Rede', ['services', 'ingresses.networking.k8s.io', 'endpointslices.discovery.k8s.io', 'networkpolicies.networking.k8s.io', 'gateways.gateway.networking.k8s.io', 'httproutes.gateway.networking.k8s.io']],
+  ['Configuração', ['configmaps', 'secrets', 'serviceaccounts', 'resourcequotas']],
+  ['Armazenamento', ['persistentvolumeclaims', 'persistentvolumes', 'storageclasses.storage.k8s.io']],
+  ['Cluster', ['nodes', 'namespaces']],
+];
+const HAS_LOGS = new Set(['pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'replicationcontrollers', 'jobs', 'cronjobs', 'services']);
+const HAS_PF = new Set(['pods', 'services', 'deployments', 'statefulsets', 'replicasets', 'daemonsets']);
+const BUILTIN = /^(v1|apps\/.*|batch\/.*)$/;
+const EVENTS = 'events!';
+
+const S = { contexts: [], ctx: null, ns: '', namespaces: [], kinds: [], kind: null, data: null, sort: null, sel: null, tab: 'manifest' };
+const keyOf = (k) => (k.gv.includes('/') ? `${k.resource}.${k.gv.split('/')[0]}` : k.resource);
+const short = (n) => n.replace(/^kube-user@/, '');
+const envName = { prod: 'produção', pre: 'pré-produção', dev: 'dev' };
+let listSeq = 0, listBusy = false, cleanup = null, detailSeq = 0;
+
+// ---------- estado na URL: recarregar ou compartilhar a aba mantém o lugar ----------
+function saveHash() {
+  const p = new URLSearchParams();
+  if (S.ctx) { p.set('ctx', S.ctx.id); p.set('ns', S.ns); }
+  if (S.kind) p.set('kind', S.kind === EVENTS ? EVENTS : keyOf(S.kind));
+  if (S.sel) { p.set('name', S.sel.name); p.set('ons', S.sel.ns); p.set('tab', S.tab); }
+  history.replaceState(null, '', `#${p}`);
+}
+
+const showError = (msg) => { const e = $('#error'); e.hidden = !msg; e.textContent = msg || ''; };
+
+// ---------- contextos e namespaces ----------
+async function loadContexts() {
+  const r = await api('contexts');
+  S.contexts = r.contexts; S.invalid = r.invalid;
+}
+const envTag = (env) => env && h(`span.env.${env}`, null, envName[env]);
+
+$('#ctxBtn').onclick = async (e) => {
+  const redraw = picker(e.currentTarget, {
+    placeholder: 'Buscar contexto…',
+    items: () => S.contexts.map((c) => ({ value: c, label: short(c.name), search: `${c.name} ${c.fileName}`, extra: () => envTag(c.env) })),
+    onPick: (c) => selectContext(c),
+  });
+  await loadContexts().catch((x) => toast(x.message)); // arquivos novos aparecem ao abrir
+  if (!$('#pop').hidden) redraw();
+  if (S.invalid?.length) toast(`Arquivo ignorado: ${S.invalid.map((i) => i.file).join(', ')}`);
+};
+
+async function selectContext(ctx, want = {}) {
+  closeDetail();
+  const defaults = store.get('defaultNs', {});
+  Object.assign(S, { ctx, ns: want.ns ?? defaults[ctx.id] ?? (ctx.namespace || 'default'), namespaces: [], kinds: [], data: null });
+  store.set('lastCtx', ctx.id);
+  $('#ctxBtn b').textContent = short(ctx.name); $('#ctxBtn').title = ctx.file;
+  $('#nsBtn').disabled = false; drawNs();
+  $('#top').dataset.env = ctx.env;
+  const t = $('#envTag'); t.hidden = !ctx.env; t.className = `env ${ctx.env}`; t.textContent = envName[ctx.env] ?? '';
+  document.title = `${short(ctx.name)} · kubepainel`;
+  $('#kinds').replaceChildren(h('div.empty', null, 'Conectando…'));
+  $('#list').replaceChildren(); $('#bar').hidden = true; showError('');
+  saveHash();
+  api('namespaces', { ctx: ctx.id }).then((l) => { if (S.ctx === ctx) S.namespaces = l; }, () => {}); // sem permissão: dá para digitar o nome
+  let kinds;
+  try { kinds = await api('kinds', { ctx: ctx.id }); } catch (e) {
+    if (S.ctx !== ctx) return;
+    $('#kinds').replaceChildren();
+    showError(e.message);
+    $('#list').replaceChildren(h('div.empty', null, h('button', { onclick: () => selectContext(ctx, want) }, 'Tentar de novo')));
+    return;
+  }
+  if (S.ctx !== ctx) return;
+  // Um recurso pode existir em várias versões/grupos; "events" já tem visão própria.
+  S.kinds = kinds.filter((k) => k.resource !== 'events');
+  $('#kindFilter').disabled = false;
+  const prev = want.kind ?? (S.kind === EVENTS ? EVENTS : S.kind && keyOf(S.kind)) ?? 'pods';
+  selectKind(prev === EVENTS ? EVENTS : S.kinds.find((k) => keyOf(k) === prev) ?? S.kinds.find((k) => keyOf(k) === 'pods') ?? S.kinds[0]);
+  if (want.name && S.kind !== EVENTS) openDetail({ name: want.name, ns: want.ons ?? '' }, want.tab);
+}
+
+const drawNs = () => { $('#nsBtn b').textContent = S.ns || 'Todos os namespaces'; };
+$('#nsBtn').onclick = (e) => {
+  const id = S.ctx.id;
+  picker(e.currentTarget, {
+    placeholder: 'Buscar ou digitar namespace…', free: true,
+    items: () => {
+      const def = store.get('defaultNs', {})[id];
+      const star = (v) => (draw) => h('button', {
+        title: def === v ? 'Tirar como padrão deste contexto' : 'Usar como padrão neste contexto',
+        onclick: (ev) => { ev.stopPropagation(); const d = store.get('defaultNs', {}); if (def === v) delete d[id]; else d[id] = v; store.set('defaultNs', d); draw(); },
+      }, def === v ? '★ padrão' : '☆');
+      const all = [...new Set([...(def ? [def] : []), ...S.namespaces, ...(S.ns ? [S.ns] : [])])];
+      return [{ value: '', label: 'Todos os namespaces', search: 'todos all', extra: star('') }, ...all.map((n) => ({ value: n, label: n, search: n, extra: star(n) }))];
+    },
+    onPick: (ns) => { S.ns = ns; drawNs(); closeDetail(); S.data = null; saveHash(); loadList(); },
+  });
+};
+
+// ---------- tipos ----------
+function drawKinds() {
+  const f = $('#kindFilter').value.toLowerCase();
+  const by = new Map(S.kinds.map((k) => [keyOf(k), k]));
+  const btn = (k, label) => h(`button${S.kind === k ? '.on' : ''}`, { title: k === EVENTS ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label);
+  const out = [];
+  if (f) {
+    const m = S.kinds.filter((k) => `${k.kind} ${k.resource} ${k.short} ${k.gv}`.toLowerCase().includes(f));
+    if ('eventos events'.includes(f)) out.push(btn(EVENTS, 'Eventos'));
+    out.push(...m.map((k) => btn(k, k.kind)));
+    if (!out.length) out.push(h('div.empty', null, 'Nenhum tipo encontrado'));
+  } else {
+    out.push(btn(EVENTS, 'Eventos'));
+    for (const [title, keys] of GROUPS) {
+      const ks = keys.map((k) => by.get(k)).filter(Boolean);
+      ks.forEach((k) => by.delete(keyOf(k)));
+      if (ks.length) out.push(h('h2', null, title), ...ks.map((k) => btn(k, k.kind)));
+    }
+    const rest = new Map();
+    for (const k of by.values()) { const g = k.gv.includes('/') ? k.gv.split('/')[0] : 'core'; rest.set(g, [...(rest.get(g) ?? []), k]); }
+    if (rest.size) out.push(h('h2', null, 'Outros'));
+    for (const [g, ks] of [...rest].sort()) out.push(h('details', { open: ks.includes(S.kind) }, h('summary', null, g), ks.map((k) => btn(k, k.kind))));
+  }
+  $('#kinds').replaceChildren(...out);
+}
+$('#kindFilter').oninput = drawKinds;
+
+function selectKind(k) {
+  Object.assign(S, { kind: k, data: null, sort: null });
+  $('#rowFilter').value = '';
+  $('#bar').hidden = false;
+  $('#title').textContent = k === EVENTS ? 'Eventos' : k.kind;
+  $('#warnOnly').hidden = k !== EVENTS;
+  $('#wide').parentElement.hidden = k === EVENTS;
+  drawKinds(); saveHash(); loadList();
+}
+
+// ---------- lista ----------
+async function loadList(quiet) {
+  if (!S.ctx || !S.kind) return;
+  const seq = ++listSeq, { kind, ctx } = S;
+  if (!quiet) { showError(''); $('#count').textContent = ''; if (!S.data) $('#list').replaceChildren(h('div.empty', null, 'Carregando…')); }
+  listBusy = true;
+  try {
+    const data = kind === EVENTS
+      ? await api('events', { ctx: ctx.id, ns: S.ns })
+      : await api('list', { ctx: ctx.id, gv: kind.gv, resource: kind.resource, ns: kind.namespaced ? S.ns : '' });
+    if (seq !== listSeq) return;
+    S.data = data; showError(''); drawList();
+  } catch (e) {
+    if (seq !== listSeq) return;
+    showError(e.message);
+    if (!S.data) $('#list').replaceChildren();
+  } finally { if (seq === listSeq) listBusy = false; }
+}
+
+const BAD = /^(Error|Err|CrashLoop|ImagePull|ErrImage|Failed|Evicted|OOMKilled|Invalid|CreateContainer|Unknown|NotReady|Lost|Degraded|Init:(Error|Crash|Err|Image))|BackOff/;
+const WARN = /^(Pending|Terminating|ContainerCreating|PodInitializing|Init:|SchedulingDisabled|OutOfSync|Progressing|Warning)/;
+function cellClass(col, v) {
+  if (/^(status|state|phase|health|type)/i.test(col)) return BAD.test(v) ? 'bad' : WARN.test(v) ? 'warnc' : /^(Running|Active|Bound|Ready|Healthy|Synced|Complete)/.test(v) ? 'good' : '';
+  if (col === 'Ready' || col === 'Completions') { const m = /^(\d+)\/(\d+)$/.exec(v); return m && m[1] !== m[2] ? 'warnc' : ''; }
+  if (col === 'Ready') return v === 'False' ? 'bad' : '';
+  return '';
+}
+const DUR = { y: 31536000, d: 86400, h: 3600, m: 60, s: 1 };
+function sortVal(v) {
+  const s = String(v ?? '');
+  if (/^(\d+[ydhms])+$/.test(s)) return [...s.matchAll(/(\d+)([ydhms])/g)].reduce((a, m) => a + m[1] * DUR[m[2]], 0);
+  return /^\d+(\.\d+)?/.test(s) && !/^\d+\.\d+\.\d+/.test(s) ? parseFloat(s) : s.toLowerCase();
+}
+
+function drawList() {
+  if (!S.data) return;
+  if (S.kind === EVENTS) return drawEvents();
+  const { columns, rows, more } = S.data;
+  const wide = $('#wide').checked, allNs = S.kind.namespaced && !S.ns;
+  const cols = columns.map((c, i) => ({ ...c, i })).filter((c) => wide || !c.wide);
+  const words = $('#rowFilter').value.toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = rows.filter((r) => { const t = `${r.ns} ${r.cells.join(' ')}`.toLowerCase(); return words.every((w) => t.includes(w)); });
+  if (S.sort) {
+    const { i, dir } = S.sort, val = (r) => sortVal(i < 0 ? r.ns : r.cells[i]);
+    shown = [...shown].sort((a, b) => { const x = val(a), y = val(b); return dir * (typeof x === typeof y ? (x < y ? -1 : x > y ? 1 : 0) : typeof x === 'number' ? -1 : 1); });
+  }
+  $('#count').textContent = `${shown.length}${shown.length !== rows.length ? ` de ${rows.length}` : ''}${more ? ' (só os primeiros 1.000)' : ''}`;
+  if (!shown.length) return $('#list').replaceChildren(h('div.empty', null, rows.length ? 'Nada passa no filtro.' : `Nenhum ${S.kind.kind} ${S.kind.namespaced && S.ns ? `em ${S.ns}` : 'no cluster'}.`));
+  const th = (label, i) => h('th', { onclick: () => { S.sort = S.sort?.i === i ? (S.sort.dir > 0 ? { i, dir: -1 } : null) : { i, dir: 1 }; drawList(); } }, label, S.sort?.i === i ? (S.sort.dir > 0 ? ' ▲' : ' ▼') : '');
+  const body = h('tbody', null, shown.map((r) => h(`tr.row${S.sel && S.sel.name === r.name && S.sel.ns === r.ns ? '.sel' : ''}`, { tabIndex: 0, onclick: () => openDetail(r), onkeydown: (e) => { if (e.key === 'Enter') openDetail(r); } },
+    allNs && h('td', null, r.ns), cols.map((c) => { const v = String(r.cells[c.i] ?? ''); return h('td', { title: v, className: cellClass(c.name, v) }, v); }))));
+  paint(h('table', null, h('thead', null, h('tr', null, allNs && th('Namespace', -1), cols.map((c) => th(c.name, c.i)))), body));
+}
+function paint(table) {
+  const l = $('#list'), { scrollTop, scrollLeft } = l;
+  l.replaceChildren(table); l.scrollTop = scrollTop; l.scrollLeft = scrollLeft;
+}
+
+function eventTable(evs, showNs, linkable) {
+  return h('table', null, h('thead', null, h('tr', null, ['Último', 'Tipo', 'Vezes', 'Motivo', showNs && 'Namespace', 'Objeto', 'Mensagem'].filter(Boolean).map((t) => h('th', null, t)))),
+    h('tbody', null, evs.map((e) => h('tr', null,
+      h('td', { title: e.last }, age(e.last)), h('td', { className: e.type === 'Warning' ? 'warnc' : '' }, e.type === 'Warning' ? 'Aviso' : 'Normal'), h('td', null, String(e.count)), h('td', null, e.reason ?? ''),
+      showNs && h('td', null, e.ns), h('td', { title: `${e.kind}/${e.name}` }, linkable ? h('a', { href: '#', onclick: (x) => { x.preventDefault(); jump(e); } }, `${e.kind}/${e.name}`) : `${e.kind}/${e.name}`), h('td.wrap', null, e.message)))));
+}
+function drawEvents() {
+  const warn = $('#warnOnly input').checked, words = $('#rowFilter').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const evs = S.data.filter((e) => (!warn || e.type === 'Warning') && words.every((w) => `${e.ns} ${e.kind}/${e.name} ${e.reason} ${e.message}`.toLowerCase().includes(w)));
+  $('#count').textContent = String(evs.length);
+  if (!evs.length) return $('#list').replaceChildren(h('div.empty', null, S.data.length ? 'Nada passa no filtro.' : 'Nenhum evento recente. O cluster costuma guardar só a última hora.'));
+  paint(eventTable(evs, !S.ns, true));
+}
+function jump(e) {
+  const k = S.kinds.find((x) => x.kind === e.kind && BUILTIN.test(x.gv)) ?? S.kinds.find((x) => x.kind === e.kind);
+  if (!k) return toast(`Tipo ${e.kind} não encontrado`);
+  selectKind(k); openDetail({ name: e.name, ns: k.namespaced ? e.ns : '' }, 'events');
+}
+
+$('#rowFilter').oninput = drawList;
+$('#wide').onchange = drawList;
+$('#warnOnly input').onchange = drawList;
+$('#reload').onclick = () => loadList();
+setInterval(() => { if ($('#auto').checked && !listBusy && !document.hidden && S.data) loadList(true); }, 5000);
+
+// ---------- detalhe ----------
+function closeDetail() {
+  cleanup?.(); cleanup = null; detailSeq++;
+  S.sel = null; $('#detail').hidden = true; $('#detail').replaceChildren(); $('#detail').classList.remove('max');
+}
+function openDetail(row, tab) {
+  cleanup?.(); cleanup = null;
+  const k = S.kind;
+  const base = { ctx: S.ctx.id, gv: k.gv, resource: k.resource, ns: k.namespaced ? row.ns || S.ns : '', name: row.name };
+  S.sel = { name: row.name, ns: row.ns };
+  const core = BUILTIN.test(k.gv);
+  const tabs = [['manifest', 'Manifesto'], ['describe', 'Describe'], ['events', 'Eventos'],
+    ...(core && HAS_LOGS.has(k.resource) ? [['logs', 'Logs']] : []), ...(core && HAS_PF.has(k.resource) ? [['pf', 'Port-forward']] : [])];
+  S.tab = tabs.some(([t]) => t === (tab ?? S.tab)) ? tab ?? S.tab : 'manifest';
+  const pane = h('div.pane');
+  const tabBar = h('div.tabs', null, tabs.map(([t, label]) => { const b = h('button', { onclick: () => show(t) }, label); b.dataset.t = t; return b; }));
+  const d = $('#detail');
+  d.replaceChildren(h('div.dhead', null, h('div', null, h('span.dim', null, `${k.kind}${base.ns ? ` · ${base.ns}` : ''}`), h('h2', null, row.name)), h('span.grow'),
+    h('button', { onclick: () => copy(row.name) }, 'Copiar nome'), h('button', { onclick: () => d.classList.toggle('max') }, 'Expandir'), h('button', { ariaLabel: 'Fechar', onclick: () => { closeDetail(); saveHash(); drawList(); } }, '✕')), tabBar, pane);
+  d.hidden = false;
+  const show = (t) => {
+    cleanup?.(); cleanup = null;
+    S.tab = t; saveHash();
+    for (const b of tabBar.children) b.classList.toggle('on', b.dataset.t === t);
+    pane.replaceChildren();
+    const seq = ++detailSeq;
+    if (t === 'logs') { cleanup = logView(base, pane); return; }
+    pane.append(h('div.empty', null, 'Carregando…'));
+    PANES[t](base, pane, () => seq === detailSeq).catch((e) => { if (seq === detailSeq) pane.replaceChildren(h('div.error', null, e.message)); });
+  };
+  show(S.tab);
+  drawList();
+}
+
+/** Texto com busca que destaca e rola até a primeira ocorrência. */
+function textPane(text, yaml, ...tools) {
+  const pre = h('pre');
+  const find = h('input', { type: 'search', placeholder: 'Buscar no texto…', ariaLabel: 'Buscar no texto' });
+  const n = h('span.dim');
+  const draw = () => {
+    const w = find.value.toLowerCase();
+    let hits = 0;
+    pre.replaceChildren(...text.split('\n').map((l) => {
+      const el = h('div');
+      const add = (s, cls) => {
+        if (!s) return;
+        const box = h(cls ? `span.${cls}` : 'span'), low = s.toLowerCase();
+        let i = 0, j;
+        while (w && (j = low.indexOf(w, i)) >= 0) { box.append(s.slice(i, j), h('mark', null, s.slice(j, j + w.length))); i = j + w.length; hits++; }
+        box.append(s.slice(i)); el.append(box);
+      };
+      const m = yaml && !w && /^(\s*(?:- )*)([^\s:"][^:]*:)(?=\s|$)(.*)$/.exec(l);
+      if (m) { add(m[1]); add(m[2], 'yk'); add(m[3]); } else add(l || '\u200b');
+      return el;
+    }));
+    n.textContent = w ? `${hits} ocorrência${hits === 1 ? '' : 's'}` : '';
+    $('mark', pre)?.scrollIntoView({ block: 'center' });
+  };
+  let deb;
+  find.oninput = () => { clearTimeout(deb); deb = setTimeout(draw, 120); };
+  draw();
+  return [h('div.tools', null, find, n, h('span.grow'), ...tools, h('button', { onclick: () => copy(text) }, 'Copiar')), h('div.scroll', null, pre)];
+}
+
+const PANES = {
+  async manifest(ref, pane, ok, reveal) {
+    const r = await api('manifest', { ...ref, reveal: reveal ? 1 : '' });
+    if (!ok()) return;
+    const again = (v) => () => PANES.manifest(ref, pane, ok, v).catch((e) => { if (ok()) toast(e.message); });
+    const tools = r.secret ? [h('button', { onclick: again(!reveal) }, reveal ? 'Ocultar valores' : 'Revelar valores')] : [];
+    pane.replaceChildren(...textPane(r.yaml, true, ...tools));
+    if (r.decoded) {
+      pane.children[0].after(h('div.tools', null, h('div', null, Object.entries(r.decoded).map(([k, v]) => h('div.exp', null, h('div', null, h('b.mono', null, k), h('button', { onclick: () => copy(v) }, 'Copiar')), h('span.mono', null, v.length > 400 ? `${v.slice(0, 400)}…` : v))))));
+    }
+  },
+  async describe(ref, pane, ok) {
+    const r = await api('describe', ref);
+    if (ok()) pane.replaceChildren(...textPane(r.text, true));
+  },
+  async events(ref, pane, ok) {
+    const load = async () => {
+      const evs = await api('events', ref);
+      if (!ok()) return;
+      pane.replaceChildren(h('div.scroll', null, evs.length ? eventTable(evs, false, false) : h('div.empty', null, 'Nenhum evento recente para este recurso e seus pods.')));
+    };
+    await load();
+    if (!ok()) return;
+    const t = setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 10000);
+    cleanup = () => clearInterval(t);
+  },
+  async pf(ref, pane, ok) {
+    const { ports } = await api('manifest', ref);
+    if (!ok()) return;
+    const remote = h('input', { type: 'number', min: 1, max: 65535, required: true, value: ports[0]?.port ?? '' });
+    const local = h('input', { type: 'number', min: 1, max: 65535, placeholder: 'automática' });
+    const err = h('div.error', { hidden: true });
+    const go = h('button.primary', { type: 'submit' }, 'Abrir port-forward');
+    const form = h('form.form', { onsubmit: async (e) => {
+      e.preventDefault(); err.hidden = true; go.disabled = true; go.textContent = 'Abrindo…';
+      try {
+        const f = await post('forwards', { ...ref, remotePort: Number(remote.value), localPort: Number(local.value) || 0 });
+        toast(`localhost:${f.localPort} ligado em ${ref.name}:${f.remotePort}`);
+        await loadForwards(); $('#pfPanel').hidden = false;
+      } catch (x) { err.textContent = x.message; err.hidden = false; }
+      go.disabled = false; go.textContent = 'Abrir port-forward';
+    } },
+    ports.length > 0 && h('div.chips', null, ports.map((p) => h('button', { type: 'button', onclick: () => { remote.value = p.port; } }, `${p.port}${p.label ? ` ${p.label}` : ''}`))),
+    h('label', null, 'Porta no cluster', remote), h('label', null, 'Porta local', local), h('div', null, go));
+    pane.replaceChildren(form, err);
+  },
+};
+
+// ---------- port-forwards ----------
+async function loadForwards() {
+  const l = await api('forwards');
+  $('#pfCount').textContent = l.length;
+  $('#pfPanel').replaceChildren(h('b', null, 'Port-forwards'), ...(l.length ? l.map((f) => h('div.pf', null,
+    h('div', null, h('div', null, f.status === 'ativo' ? h('a', { href: `http://localhost:${f.localPort}`, target: '_blank', rel: 'noreferrer' }, `localhost:${f.localPort}`) : `localhost:${f.localPort}`, ` → ${f.name}:${f.remotePort} `, h('span', { className: f.status === 'ativo' ? 'good' : f.status === 'falhou' ? 'bad' : 'warnc' }, f.status)),
+      h('div.dim', null, `${short(f.ctxName)} · ${f.ns} `, envTag(f.env)), f.error && h('div.warnc', null, f.error)),
+    h('button', { onclick: () => post('forwards/stop', { id: f.id }).then(loadForwards, (e) => toast(e.message)) }, 'Encerrar')))
+    : [h('div.empty', null, 'Nenhum aberto. Selecione um pod, service ou deployment e use a aba Port-forward.')]));
+}
+$('#pfBtn').onclick = () => { const p = $('#pfPanel'); p.hidden = !p.hidden; if (!p.hidden) loadForwards().catch((e) => toast(e.message)); };
+document.addEventListener('mousedown', (e) => { if (!$('#pfPanel').contains(e.target) && !$('#pfBtn').contains(e.target)) $('#pfPanel').hidden = true; });
+setInterval(() => { if (!document.hidden && (Number($('#pfCount').textContent) || !$('#pfPanel').hidden)) loadForwards().catch(() => {}); }, 5000);
+
+document.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const typing = /INPUT|SELECT|TEXTAREA/.test(e.target.tagName);
+  if (e.key === '/' && !typing) { const t = $('#detail .q') ?? $('#rowFilter'); e.preventDefault(); t.focus(); }
+  else if (e.key === 'Escape' && !typing && S.sel) { closeDetail(); saveHash(); drawList(); }
+});
+
+// ---------- início ----------
+try {
+  const want = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+  await loadContexts();
+  loadForwards().catch(() => {});
+  const ctx = S.contexts.find((c) => c.id === want.ctx);
+  if (ctx) await selectContext(ctx, want);
+  else {
+    $('#list').replaceChildren(h('div.empty', null, S.contexts.length ? 'Escolha um contexto para começar.' : 'Nenhum kubeconfig encontrado em ~/.kube.'));
+    if (S.contexts.length) $('#ctxBtn').click();
+  }
+} catch (e) { showError(e.message); }

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kubepainel</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <button id="ctxBtn" class="pick"><small>Contexto</small><b>Escolher…</b></button>
+  <button id="nsBtn" class="pick" disabled><small>Namespace</small><b>—</b></button>
+  <span id="envTag" hidden></span>
+  <span class="grow"></span>
+  <button id="pfBtn">Port-forwards <b id="pfCount">0</b></button>
+</header>
+<div id="body">
+  <nav id="side" aria-label="Tipos de recurso">
+    <input id="kindFilter" type="search" placeholder="Buscar tipo…" aria-label="Buscar tipo de recurso" disabled>
+    <div id="kinds"></div>
+  </nav>
+  <main id="main">
+    <div id="bar" hidden>
+      <h1 id="title"></h1><span id="count"></span>
+      <span class="grow"></span>
+      <label id="warnOnly" hidden><input type="checkbox"> Só avisos</label>
+      <input id="rowFilter" type="search" placeholder="Filtrar  ( / )" aria-label="Filtrar lista">
+      <label title="Mostrar todas as colunas"><input id="wide" type="checkbox"> Mais colunas</label>
+      <label title="Atualizar a cada 5 segundos"><input id="auto" type="checkbox" checked> Auto</label>
+      <button id="reload">Atualizar</button>
+    </div>
+    <div id="error" class="error" role="alert" hidden></div>
+    <div id="list"></div>
+  </main>
+  <section id="detail" aria-label="Detalhe do recurso" hidden></section>
+</div>
+<div id="pop" hidden><input type="search" autocomplete="off"><div role="listbox"></div></div>
+<aside id="pfPanel" hidden></aside>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
