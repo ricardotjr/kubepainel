@@ -59,7 +59,9 @@ No seletor de namespace, a estrela `☆` define o padrão daquele contexto. Essa
 
 O botão `☰` (ou `Cmd+B` no Mac, `Ctrl+B` no Ubuntu) recolhe o menu inteiro; nesse modo, o tipo de recurso é escolhido no topo. Cada grupo também recolhe ao clicar no título. As escolhas ficam salvas.
 
-Os tipos do Kubernetes ficam em Workloads, Rede, Configuração, Armazenamento, Cluster, Permissões (RBAC) e Sistema. Cada produto instalado por CRD tem o seu grupo, como Kong, Calico ou RabbitMQ. Um produto que o painel ainda não conhece aparece com o nome do grupo de API; para dar um nome a ele, inclua uma linha em `PRODUCTS`, em `public/groups.js`.
+O menu mostra os tipos nativos do Kubernetes, em grupos que começam fechados: Workloads, Rede, Configuração, Armazenamento, Cluster, Permissões (RBAC) e Sistema.
+
+Os tipos criados por CRD (do seu projeto ou de produtos como Kong e Calico) não ocupam o menu. Abra **CustomResourceDefinition**, clique na CRD e em "Ver …" para listar os recursos dela. Eles também aparecem na busca do menu.
 
 ## Filtro de logs
 

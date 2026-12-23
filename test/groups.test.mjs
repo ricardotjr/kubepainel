@@ -1,28 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findKind, groupKinds } from '../public/groups.js';
+import { CRD, customKinds, findKind, keyOf, nativeGroups } from '../public/groups.js';
 
 const k = (resource, kind, gv) => ({ resource, kind, gv, short: '', namespaced: true });
 const kinds = [
   k('networkpolicies', 'NetworkPolicy', 'networking.k8s.io/v1'), k('networkpolicies', 'NetworkPolicy', 'projectcalico.org/v3'), k('networkpolicies', 'NetworkPolicy', 'crd.projectcalico.org/v1'),
   k('installations', 'Installation', 'operator.tigera.io/v1'), k('pods', 'Pod', 'v1'), k('deployments', 'Deployment', 'apps/v1'), k('controllerrevisions', 'ControllerRevision', 'apps/v1'),
   k('kongplugins', 'KongPlugin', 'configuration.konghq.com/v1'), k('sandboxes', 'Sandbox', 'sandbox.fast.io/v1'), k('leases', 'Lease', 'coordination.k8s.io/v1'),
+  k('customresourcedefinitions', 'CustomResourceDefinition', 'apiextensions.k8s.io/v1'), k('volumesnapshots', 'VolumeSnapshot', 'snapshot.storage.k8s.io/v1'), k('poolers', 'Pool', 'policy.exemplo.io/v1'),
   k('componentstatuses', 'ComponentStatus', 'v1'), k('challenges', 'Challenge', 'acme.cert-manager.io/v1'), k('httproutes', 'HTTPRoute', 'gateway.networking.k8s.io/v1'), k('serviceaccounts', 'ServiceAccount', 'v1'),
 ];
-const groups = groupKinds(kinds);
-const of = (kind, gv) => groups.find((g) => g.items.some((i) => i.kind.kind === kind && (!gv || i.kind.gv === gv))).title;
+const groups = nativeGroups(kinds);
 
-test('cada tipo tem grupo próprio, sem "Outros"', () => {
-  assert.equal(groups.reduce((n, g) => n + g.items.length, 0), kinds.length);
-  assert.ok(!groups.some((g) => g.title === 'Outros'));
-  assert.deepEqual(['Pod', 'ControllerRevision', 'KongPlugin', 'Sandbox', 'Lease', 'ComponentStatus', 'Challenge', 'HTTPRoute', 'ServiceAccount', 'Installation'].map((x) => of(x)),
-    ['Workloads', 'Workloads', 'Kong', 'sandbox.fast.io', 'Sistema', 'Sistema', 'cert-manager', 'Gateway API', 'Permissões (RBAC)', 'Calico']);
+test('menu só tem tipos nativos, no grupo certo', () => {
+  assert.deepEqual(groups.map((g) => [g.title, g.items.map((x) => x.kind)]), [
+    ['Workloads', ['Pod', 'Deployment', 'ControllerRevision']], ['Rede', ['NetworkPolicy']],
+    ['Permissões (RBAC)', ['ServiceAccount']], ['Sistema', ['ComponentStatus', 'Lease']],
+  ]);
+  assert.equal(groups[1].items[0].gv, 'networking.k8s.io/v1');
 });
-test('nomes repetidos são separados', () => {
-  assert.equal(of('NetworkPolicy', 'networking.k8s.io/v1'), 'Rede');
-  const calico = groups.find((g) => g.title === 'Calico').items.filter((i) => i.label === 'NetworkPolicy');
-  assert.deepEqual(calico.map((i) => i.hint), ['crd.projectcalico.org', 'projectcalico.org']);
-  assert.equal(groups.find((g) => g.title === 'Rede').items[0].hint, '');
+test('todo tipo está no menu, em CRD ou é a própria CRD', () => {
+  const custom = customKinds(kinds);
+  assert.deepEqual(custom.map((x) => x.kind), ['Challenge', 'HTTPRoute', 'Installation', 'KongPlugin', 'NetworkPolicy', 'NetworkPolicy', 'Pool', 'Sandbox', 'VolumeSnapshot']);
+  assert.equal(groups.flatMap((g) => g.items).length + custom.length + kinds.filter((x) => keyOf(x) === CRD).length, kinds.length);
 });
 test('evento aponta para o tipo da API certa', () => {
   assert.equal(findKind(kinds, { kind: 'NetworkPolicy', gv: 'projectcalico.org/v3' }).gv, 'projectcalico.org/v3');

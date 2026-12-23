@@ -1,5 +1,5 @@
 import { $, age, api, copy, h, picker, post, store, toast } from './ui.js';
-import { findKind, groupKinds, keyOf } from './groups.js';
+import { CRD, apiGroup, customKinds, findKind, isCustom, keyOf, nativeGroups } from './groups.js';
 import { logView } from './logview.js';
 
 const HAS_LOGS = new Set(['pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'replicationcontrollers', 'jobs', 'cronjobs', 'services']);
@@ -91,11 +91,12 @@ $('#nsBtn').onclick = (e) => {
 };
 
 // ---------- tipos ----------
-const searchText = (g, { kind: k }) => `${k.kind} ${k.resource} ${k.short} ${k.gv} ${g.title}`;
+const searchText = (k, title = 'crd') => `${k.kind} ${k.resource} ${k.short} ${k.gv} ${title}`;
+const crdKind = () => S.kinds.find((k) => keyOf(k) === CRD);
 
-/** Grupo recolhível que lembra a escolha; sem escolha, vale o padrão. */
-function group(title, openByDefault, kids) {
-  const el = h('details.group', { open: store.get('groups', {})[title] ?? openByDefault },
+/** Grupo recolhível que lembra a escolha; sem escolha, vem fechado. */
+function group(title, kids) {
+  const el = h('details.group', { open: store.get('groups', {})[title] ?? false },
     h('summary', { onclick: () => store.set('groups', { ...store.get('groups', {}), [title]: !el.open }) }, title), kids);
   return el;
 }
@@ -103,17 +104,22 @@ function drawKinds() {
   $('#kindBtn b').textContent = S.kind === EVENTS ? 'Eventos' : S.kind?.kind ?? '—';
   const words = $('#kindFilter').value.toLowerCase().split(/\s+/).filter(Boolean);
   const match = (text) => words.every((w) => text.toLowerCase().includes(w));
-  const btn = (k, label, hint) => h(`button${S.kind === k ? '.on' : ''}`, { title: k === EVENTS ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label, hint && h('small', null, hint));
+  const btn = (k, label, hint, on = S.kind === k) => h(`button${on ? '.on' : ''}`, { title: k === EVENTS ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label, hint && h('small', null, hint));
   const out = [];
   if (match('eventos events')) out.push(btn(EVENTS, 'Eventos'));
-  for (const g of groupKinds(S.kinds)) {
-    const items = g.items.filter((i) => match(searchText(g, i)));
+  for (const g of nativeGroups(S.kinds)) {
+    const items = g.items.filter((k) => match(searchText(k, g.title)));
     if (!items.length) continue;
-    const buttons = items.map((i) => btn(i.kind, i.label, i.hint));
+    const buttons = items.map((k) => btn(k, k.kind));
     out.push(words.length // buscando: tudo aberto, sem mexer na escolha salva
       ? h('details.group', { open: true }, h('summary', null, g.title), buttons)
-      : group(g.title, g.open || items.some((i) => i.kind === S.kind), buttons));
+      : group(g.title, buttons));
   }
+  const crd = crdKind();
+  // Os tipos criados por CRD não entram no menu; aparecem só na busca.
+  if (crd && (!words.length || match(searchText(crd)))) out.push(h('div.solo', null, btn(crd, 'CustomResourceDefinition', '', S.kind === crd || (S.kind && S.kind !== EVENTS && isCustom(S.kind)))));
+  const custom = words.length ? customKinds(S.kinds).filter((k) => match(searchText(k))) : [];
+  if (custom.length) out.push(h('details.group', { open: true }, h('summary', null, 'Tipos de CRD'), custom.map((k) => btn(k, k.kind, apiGroup(k)))));
   if (!out.length) out.push(h('div.empty', null, 'Nenhum tipo encontrado'));
   $('#kinds').replaceChildren(...out);
 }
@@ -132,10 +138,14 @@ $('#sideBtn').onclick = () => setSide($('#side').hidden);
 setSide(store.get('side', true));
 $('#kindBtn').onclick = (e) => picker(e.currentTarget, {
   placeholder: 'Buscar tipo…',
-  items: () => (S.kinds.length ? [{ value: EVENTS, label: 'Eventos', search: 'eventos events' },
-    ...groupKinds(S.kinds).flatMap((g) => g.items.map((i) => ({
-      value: i.kind, label: i.label, search: searchText(g, i), extra: () => h('span.dim', null, i.hint ? `${g.title} · ${i.hint}` : g.title),
-    })))] : []),
+  items: () => {
+    if (!S.kinds.length) return [];
+    const item = (k, title) => ({ value: k, label: k.kind, search: searchText(k, title), extra: () => h('span.dim', null, title ?? apiGroup(k)) });
+    const crd = crdKind();
+    return [{ value: EVENTS, label: 'Eventos', search: 'eventos events' },
+      ...nativeGroups(S.kinds).flatMap((g) => g.items.map((k) => item(k, g.title))), ...(crd ? [item(crd, 'CRD')] : []),
+      ...($('#pop input').value.trim() ? customKinds(S.kinds).map((k) => item(k)) : [])];
+  },
   onPick: (k) => { closeDetail(); selectKind(k); },
 });
 
@@ -144,6 +154,7 @@ function selectKind(k) {
   $('#rowFilter').value = '';
   $('#bar').hidden = false;
   $('#title').textContent = k === EVENTS ? 'Eventos' : k.kind;
+  $('#toCrds').hidden = k === EVENTS || !isCustom(k);
   $('#warnOnly').hidden = k !== EVENTS;
   $('#wide').parentElement.hidden = k === EVENTS;
   drawKinds(); saveHash(); loadList();
@@ -226,6 +237,7 @@ function jump(e) {
   selectKind(k); openDetail({ name: e.name, ns: k.namespaced ? e.ns : '' }, 'events');
 }
 
+$('#toCrds').onclick = () => { closeDetail(); selectKind(crdKind()); };
 $('#rowFilter').oninput = drawList;
 $('#wide').onchange = drawList;
 $('#warnOnly input').onchange = drawList;
@@ -247,9 +259,11 @@ function openDetail(row, tab) {
     ...(core && HAS_LOGS.has(k.resource) ? [['logs', 'Logs']] : []), ...(core && HAS_PF.has(k.resource) ? [['pf', 'Port-forward']] : [])];
   S.tab = tabs.some(([t]) => t === (tab ?? S.tab)) ? tab ?? S.tab : 'manifest';
   const pane = h('div.pane');
+  const defined = keyOf(k) === CRD && S.kinds.find((x) => keyOf(x) === row.name); // o nome da CRD é "plural.grupo"
   const tabBar = h('div.tabs', null, tabs.map(([t, label]) => { const b = h('button', { onclick: () => show(t) }, label); b.dataset.t = t; return b; }));
   const d = $('#detail');
   d.replaceChildren(h('div.dhead', null, h('div', null, h('span.dim', null, `${k.kind}${base.ns ? ` · ${base.ns}` : ''}`), h('h2', null, row.name)), h('span.grow'),
+    defined && h('button.primary', { onclick: () => { closeDetail(); selectKind(defined); } }, `Ver ${defined.kind}`),
     h('button', { onclick: () => copy(row.name) }, 'Copiar nome'), h('button', { onclick: () => d.classList.toggle('max') }, 'Expandir'), h('button', { ariaLabel: 'Fechar', onclick: () => { closeDetail(); saveHash(); drawList(); } }, '✕')), tabBar, pane);
   d.hidden = false;
   const show = (t) => {
