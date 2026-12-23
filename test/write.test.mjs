@@ -20,9 +20,9 @@ test('Secret: texto e binário', () => {
   assert.deepEqual(decode(Buffer.from([0xff, 0xfe, 0]).toString('base64')), { binary: 3 });
 });
 test('formulários geram o manifesto', () => {
-  const dep = manifest({ kind: 'Deployment', gv: 'apps/v1', namespaced: true }, { name: 'api', ns: 'x', values: { replicas: '2', image: 'nginx:1', port: '80', env: [{ k: 'A', v: '1' }, { k: '', v: '' }], labels: [] } });
+  const dep = manifest({ kind: 'Deployment', gv: 'apps/v1', namespaced: true }, { name: 'api', ns: 'x', values: { replicas: '2', image: 'nginx:1', port: '80', command: 'sh\n-c', args: ' echo oi \n\n', env: [{ k: 'A', v: '1' }, { k: '', v: '' }], labels: [] } });
   assert.deepEqual(dep, { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'api', namespace: 'x' }, spec: { replicas: 2, selector: { matchLabels: { app: 'api' } },
-    template: { metadata: { labels: { app: 'api' } }, spec: { containers: [{ name: 'api', image: 'nginx:1', ports: [{ containerPort: 80 }], env: [{ name: 'A', value: '1' }] }] } } } });
+    template: { metadata: { labels: { app: 'api' } }, spec: { containers: [{ name: 'api', image: 'nginx:1', command: ['sh', '-c'], args: ['echo oi'], ports: [{ containerPort: 80 }], env: [{ name: 'A', value: '1' }] }] } } } });
   const svc = manifest({ kind: 'Service', gv: 'v1', namespaced: true }, { name: 's', ns: 'x', values: { type: 'Headless', selector: [{ k: 'app', v: 'api' }], ports: [{ port: '80', target: 'http', proto: 'TCP' }] } });
   assert.deepEqual(svc.spec, { type: 'ClusterIP', clusterIP: 'None', selector: { app: 'api' }, ports: [{ port: 80, targetPort: 'http', protocol: 'TCP' }] });
   const role = manifest({ kind: 'KongPlugin', gv: 'configuration.konghq.com/v1', namespaced: true }, { name: 'p', ns: 'x', body: { plugin: 'cors' }, values: { labels: [{ k: 'a', v: 'b' }], annotations: [{ k: 'x.io/y', v: 'true' }, { k: ' ', v: '' }] } });

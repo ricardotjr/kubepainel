@@ -120,9 +120,9 @@ function curated(fields, lists) {
   });
   const get = () => Object.fromEntries(made.map((m) => [m.f.k, m.get()]));
   const refresh = () => { const v = get(); for (const m of made) if (m.f.when) m.wrap.hidden = m.wrap.disabled = !m.f.when(v); };
-  const more = made.filter((m) => m.f.more);
-  const el = h('div.fields2', { oninput: refresh, onchange: refresh }, made.filter((m) => !m.f.more).map((m) => m.wrap),
-    more.length > 0 && h('details.moreopts', null, h('summary', null, 'Mais opções'), h('div.fields2', null, more.map((m) => m.wrap))));
+  const groups = [...new Set(made.map((m) => m.f.group).filter(Boolean))];
+  const el = h('div', { oninput: refresh, onchange: refresh }, h('div.fields2', null, made.filter((m) => !m.f.group).map((m) => m.wrap)),
+    groups.map((g) => h('details.section', { open: true }, h('summary', null, g), h('div.fields2', null, made.filter((m) => m.f.group === g).map((m) => m.wrap)))));
   refresh();
   return { el, get, check: () => made.forEach((m) => { if (!m.wrap.disabled) m.check?.(); }) };
 }
@@ -186,11 +186,11 @@ export function openCreate({ ctx, env, ns, kind: k, onDone }) {
   const nsField = h('fieldset.f', { hidden: !k.namespaced }, h('label.field', null, h('span', null, 'Namespace'), h('input', { type: 'text', value: ns, readOnly: true })), h('small.dim', null, 'É o selecionado no topo da tela.'));
   const nameField = h('fieldset.f', null, h('label.field', null, h('span', null, 'Nome', h('span.req', null, ' *')), name));
   const slot = h('div'), box = yamlBox(''), meta = curated(META, () => '');
-  const metaBox = h('details.moreopts.metabox', null, h('summary', null, 'Labels e annotations'), meta.el);
+  const metaBox = h('details.section', null, h('summary', null, 'Labels e annotations'), meta.el);
   box.oninput = () => { yamlTouched = true; };
   const el = h('form.create', { onsubmit: (e) => e.preventDefault() },
     h('div.fields2.head', null, nameField, nsField), slot, metaBox);
-  // Um campo com problema dentro de "Mais opções" precisa aparecer.
+  // Um campo com problema dentro de um grupo fechado precisa aparecer.
   el.addEventListener('invalid', (e) => { for (let d = e.target.closest('details'); d; d = d.parentElement.closest('details')) d.open = true; }, true);
   const tabs = h('div.tabs', null, h('button.on', { type: 'button', onclick: () => show('form') }, 'Formulário'), h('button', { type: 'button', onclick: () => show('yaml') }, 'YAML'));
 

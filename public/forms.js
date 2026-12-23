@@ -1,5 +1,5 @@
 // Formulários de criação: campos e como eles viram um manifesto. Tipos sem formulário aqui usam o esquema do cluster.
-// Campo: { k, label, type, def, req, ph, hint, options, suggest, cols, when, more }
+// Campo: { k, label, type, def, req, ph, hint, options, suggest, cols, when, group }
 const on = (v) => (v === '' || v === null || v === undefined ? undefined : v);
 const num = (v) => (on(v) === undefined ? undefined : Number(v));
 const intOr = (v) => (/^\d+$/.test(v ?? '') ? Number(v) : on(v));
@@ -21,18 +21,30 @@ export const META = [
 const selector = (hint) => ({ k: 'selector', label: 'Labels dos pods', type: 'rows', cols: KV, start: 1, hint });
 const TARGETS = ['Deployment', 'StatefulSet'];
 
+const group = (title, fields) => fields.map((f) => ({ ...f, group: title }));
 const CONTAINER = [
   { k: 'image', label: 'Imagem', req: true, ph: 'registro/app:1.0' },
-  { k: 'port', label: 'Porta do container', type: 'number', min: 1, max: 65535, ph: '8080' },
-  { k: 'env', label: 'Variáveis de ambiente', type: 'rows', cols: KV },
-  { k: 'envConfig', label: 'Todas as variáveis de um ConfigMap', suggest: 'configmaps', more: true },
-  { k: 'envSecret', label: 'Todas as variáveis de um Secret', suggest: 'secrets', more: true },
-  { k: 'command', label: 'Comando', type: 'area', hint: 'Um argumento por linha. Vazio usa o da imagem.', more: true },
-  { k: 'cpuReq', label: 'CPU reservada', ph: '100m', more: true }, { k: 'cpuLim', label: 'Limite de CPU', ph: '500m', more: true },
-  { k: 'memReq', label: 'Memória reservada', ph: '128Mi', more: true }, { k: 'memLim', label: 'Limite de memória', ph: '256Mi', more: true },
-  { k: 'health', label: 'Caminho de verificação de saúde', ph: '/health', hint: 'Usa a porta do container.', more: true },
-  { k: 'account', label: 'ServiceAccount', suggest: 'serviceaccounts', more: true },
-  { k: 'pull', label: 'Secret para baixar a imagem', suggest: 'secrets', more: true },
+  ...group('Comando e argumentos', [
+    { k: 'command', label: 'Comando', type: 'area', ph: 'python', hint: 'Um item por linha. Troca o ENTRYPOINT da imagem; vazio mantém.' },
+    { k: 'args', label: 'Argumentos', type: 'area', ph: 'app.py\n--porta=8080', hint: 'Um por linha, sem aspas. Troca o CMD da imagem; vazio mantém.' },
+  ]),
+  ...group('Rede e saúde', [
+    { k: 'port', label: 'Porta do container', type: 'number', min: 1, max: 65535, ph: '8080' },
+    { k: 'health', label: 'Caminho de verificação de saúde', ph: '/health', hint: 'Consultado na porta do container.' },
+  ]),
+  ...group('Variáveis de ambiente', [
+    { k: 'env', label: 'Uma a uma', type: 'rows', cols: KV },
+    { k: 'envConfig', label: 'Todas de um ConfigMap', suggest: 'configmaps' },
+    { k: 'envSecret', label: 'Todas de um Secret', suggest: 'secrets' },
+  ]),
+  ...group('CPU e memória', [
+    { k: 'cpuReq', label: 'CPU reservada', ph: '100m' }, { k: 'cpuLim', label: 'Limite de CPU', ph: '500m' },
+    { k: 'memReq', label: 'Memória reservada', ph: '128Mi' }, { k: 'memLim', label: 'Limite de memória', ph: '256Mi' },
+  ]),
+  ...group('Acesso', [
+    { k: 'account', label: 'ServiceAccount', suggest: 'serviceaccounts', hint: 'Permissões da aplicação no cluster.' },
+    { k: 'pull', label: 'Secret para baixar a imagem', suggest: 'secrets', hint: 'Só para registros privados.' },
+  ]),
 ];
 function podSpec(name, v, extra = {}) {
   const probe = on(v.health) && num(v.port) ? { httpGet: { path: v.health, port: num(v.port) } } : undefined;
@@ -40,7 +52,7 @@ function podSpec(name, v, extra = {}) {
   return obj({
     serviceAccountName: on(v.account), imagePullSecrets: on(v.pull) && [{ name: v.pull }], ...rest,
     containers: [obj({
-      name: name.replaceAll('.', '-').slice(0, 63).replace(/-+$/, ''), image: v.image, command: some(lines(v.command)),
+      name: name.replaceAll('.', '-').slice(0, 63).replace(/-+$/, ''), image: v.image, command: some(lines(v.command)), args: some(lines(v.args)),
       ports: num(v.port) && [{ containerPort: num(v.port) }],
       env: some((v.env ?? []).filter((e) => e.k.trim()).map((e) => ({ name: e.k.trim(), value: e.v }))),
       envFrom: some([on(v.envConfig) && { configMapRef: { name: v.envConfig } }, on(v.envSecret) && { secretRef: { name: v.envSecret } }].filter(Boolean)),
@@ -52,11 +64,11 @@ function podSpec(name, v, extra = {}) {
 const template = (name, v, extra) => ({ metadata: { labels: { ...pairs(v.labels), app: name } }, spec: podSpec(name, v, extra) });
 const byApp = (name) => ({ matchLabels: { app: name } });
 const REPLICAS = { k: 'replicas', label: 'Réplicas', type: 'number', min: 0, def: 1, req: true };
-const JOB = [
-  { k: 'restart', label: 'Se o container falhar', type: 'select', options: [['Never', 'Criar outro pod'], ['OnFailure', 'Reiniciar no mesmo pod']], more: true },
-  { k: 'backoff', label: 'Tentativas', type: 'number', min: 0, ph: '6', more: true },
-  { k: 'ttl', label: 'Apagar depois de terminar (segundos)', type: 'number', min: 0, more: true },
-];
+const JOB = group('Execução', [
+  { k: 'restart', label: 'Se o container falhar', type: 'select', options: [['Never', 'Criar outro pod'], ['OnFailure', 'Reiniciar no mesmo pod']] },
+  { k: 'backoff', label: 'Tentativas', type: 'number', min: 0, ph: '6' },
+  { k: 'ttl', label: 'Apagar depois de terminar (segundos)', type: 'number', min: 0 },
+]);
 const jobSpec = (name, v) => obj({ backoffLimit: num(v.backoff), ttlSecondsAfterFinished: num(v.ttl), template: template(name, v, { restartPolicy: v.restart || 'Never' }) });
 const RULES = { k: 'rules', label: 'Permissões', type: 'rows', start: 1, req: true, hint: 'Separe por vírgula. Grupo vazio é o principal (pods, services, secrets…).',
   cols: [{ k: 'groups', ph: 'grupos: apps' }, { k: 'resources', ph: 'recursos: pods, pods/log', req: true }, { k: 'verbs', req: true, ph: 'ações: get, list, watch' }] };
@@ -77,9 +89,9 @@ const FORMS = {
   DaemonSet: { gv: 'apps/v1', fields: CONTAINER, build: (n, v) => ({ spec: { selector: byApp(n), template: template(n, v) } }) },
   StatefulSet: {
     gv: 'apps/v1',
-    fields: [REPLICAS, { k: 'service', label: 'Service (headless)', suggest: 'services', hint: 'Dá um endereço fixo a cada pod. Vazio usa o nome do StatefulSet.' }, ...CONTAINER.slice(0, 3),
-      { k: 'size', label: 'Disco por pod', ph: '10Gi' }, { k: 'mount', label: 'Pasta do disco', def: '/data' },
-      { k: 'class', label: 'StorageClass', suggest: 'storageclasses', hint: 'Vazio usa a padrão do cluster.' }, ...CONTAINER.slice(3)],
+    fields: [REPLICAS, { k: 'service', label: 'Service (headless)', suggest: 'services', hint: 'Dá um endereço fixo a cada pod. Vazio usa o nome do StatefulSet.' }, ...CONTAINER,
+      ...group('Disco', [{ k: 'size', label: 'Disco por pod', ph: '10Gi' }, { k: 'mount', label: 'Pasta do disco', def: '/data' },
+      { k: 'class', label: 'StorageClass', suggest: 'storageclasses', hint: 'Vazio usa a padrão do cluster.' }])],
     build: (n, v) => ({ spec: obj({
       serviceName: on(v.service) ?? n, replicas: num(v.replicas), selector: byApp(n),
       template: template(n, v, on(v.size) && { mounts: [{ name: 'data', mountPath: v.mount || '/data' }] }),
@@ -89,8 +101,8 @@ const FORMS = {
   Job: { gv: 'batch/v1', fields: [...CONTAINER, ...JOB], build: (n, v) => ({ spec: jobSpec(n, v) }) },
   CronJob: {
     gv: 'batch/v1',
-    fields: [{ k: 'schedule', label: 'Horário (cron)', req: true, ph: '0 3 * * *', hint: 'minuto hora dia mês dia-da-semana' }, { k: 'tz', label: 'Fuso horário', def: 'America/Sao_Paulo', hint: 'Vazio usa o do cluster, em geral UTC.' },
-      { k: 'policy', label: 'Se a execução anterior ainda roda', type: 'select', options: [['Forbid', 'Pular a nova'], ['Allow', 'Rodar as duas'], ['Replace', 'Trocar pela nova']] }, ...CONTAINER, ...JOB],
+    fields: [...group('Agendamento', [{ k: 'schedule', label: 'Horário (cron)', req: true, ph: '0 3 * * *', hint: 'minuto hora dia mês dia-da-semana' }, { k: 'tz', label: 'Fuso horário', def: 'America/Sao_Paulo', hint: 'Vazio usa o do cluster, em geral UTC.' },
+      { k: 'policy', label: 'Se a execução anterior ainda roda', type: 'select', options: [['Forbid', 'Pular a nova'], ['Allow', 'Rodar as duas'], ['Replace', 'Trocar pela nova']] }]), ...CONTAINER, ...JOB],
     build: (n, v) => ({ spec: obj({ schedule: v.schedule, timeZone: on(v.tz), concurrencyPolicy: v.policy, jobTemplate: { spec: jobSpec(n, v) } }) }),
   },
   HorizontalPodAutoscaler: {
