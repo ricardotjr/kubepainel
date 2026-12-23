@@ -45,9 +45,6 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         let dirs = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/bin", "\(home)/.krew/bin",
                     "\(home)/google-cloud-sdk/bin", "/opt/homebrew/share/google-cloud-sdk/bin", "\(home)/.rd/bin"]
         let path = dirs + (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
-        guard path.contains(where: { FileManager.default.isExecutableFile(atPath: "\($0)/kubectl") }) else {
-            return fail("Não encontrei o kubectl", "Instale com \"brew install kubectl\" e tente de novo.")
-        }
         env["PATH"] = path.joined(separator: ":")
         env["KUBEPAINEL_APP"] = "1"
         env["PORT"] = nil

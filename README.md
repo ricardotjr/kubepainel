@@ -1,6 +1,6 @@
 # kubepainel
 
-Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo navegador, e para investigar incidentes neles. Usa os mesmos kubeconfigs do kubie e o `kubectl` já instalado. Não tem dependências npm.
+Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo navegador, e para investigar incidentes neles. Usa os kubeconfigs de `~/.kube` e instala o `kubectl` se a máquina não tiver. Não tem dependências npm.
 
 ## Gerar os apps
 
@@ -16,7 +16,7 @@ Isso gera macOS e Ubuntu; o do Windows é à parte. Todos saem em `dist/`:
 | Ubuntu 22.04+ (amd64) | `kubepainel_<versão>_amd64.deb` | `npm run build:linux` |
 | Windows 10 e 11 (x64) | `Kubepainel-<versão>-windows-x64.zip` | `npm run build:windows` |
 
-O Node vai embutido em todos; o `kubectl` precisa estar instalado na máquina. Depois de mudar o código, gere de novo.
+O Node vai embutido em todos. O `kubectl` é instalado na primeira abertura, se a máquina não tiver. Depois de mudar o código, gere de novo.
 
 O build do Mac precisa das ferramentas de linha de comando do Xcode. O do Ubuntu roda no Mac ou no Linux e baixa o Node oficial na primeira vez, conferindo o checksum. Para máquinas ARM: `npm run build:linux:arm64`.
 
@@ -101,11 +101,25 @@ Extraia o zip inteiro e abra `Kubepainel.exe`; ele precisa dos arquivos que est�
 npm start
 ```
 
-Abra o link que aparece no terminal. Ele traz uma chave, que muda a cada início; sem ela o painel não responde. Depois da primeira vez, http://127.0.0.1:7070 funciona no mesmo navegador até o painel reiniciar. Requer Node 22+ e `kubectl` no PATH. `Ctrl+C` encerra o painel e todos os port-forwards.
+Abra o link que aparece no terminal. Ele traz uma chave, que muda a cada início; sem ela o painel não responde. Depois da primeira vez, http://127.0.0.1:7070 funciona no mesmo navegador até o painel reiniciar. Requer Node 22+. `Ctrl+C` encerra o painel e todos os port-forwards.
+
+## kubectl
+
+O painel usa o `kubectl` que já estiver na máquina. Se não encontrar nenhum, baixa o oficial de dl.k8s.io (cerca de 60 MB) ao abrir e mostra o andamento na tela. Não pede senha de administrador e não troca um `kubectl` existente.
+
+| Sistema | Onde fica |
+| --- | --- |
+| macOS e Ubuntu | `~/.local/bin/kubectl` |
+| Windows | `%LOCALAPPDATA%\Programs\kubectl\kubectl.exe` |
+
+- Para usá-lo também no terminal, essa pasta precisa estar no PATH. O painel não mexe no PATH.
+- Sem acesso a dl.k8s.io, a tela mostra o motivo e o comando para instalar por conta própria.
+- Desinstalar o app não remove o `kubectl`. Para remover, apague o arquivo.
+- Kubeconfigs que usam um programa de login (como `kubelogin`, `aws` ou `gke-gcloud-auth-plugin`) continuam precisando dele instalado.
 
 ## Contextos
 
-O painel lê `~/.kube/config`, `~/.kube/*.yaml`, `~/.kube/configs/` e `~/.kube/kubie/` (`.yml` ou `.yaml`). Copie um arquivo novo para lá e ele aparece ao abrir a lista de contextos.
+O painel lê `~/.kube/config`, `~/.kube/*.yaml` e `~/.kube/configs/` (`.yml` ou `.yaml`). Copie um arquivo novo para lá e ele aparece ao abrir a lista de contextos. Para ler outras pastas, use `KUBEPAINEL_PATHS`.
 
 A etiqueta (dev, pré-produção, produção) vem do nome do contexto; se ele não disser o ambiente, vale o nome do arquivo. Clusters de produção ganham uma faixa vermelha no topo.
 
@@ -223,6 +237,7 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 - Atende somente em `127.0.0.1` e recusa pedidos vindos de outros sites.
 - Só responde a quem abriu o link com a chave da execução atual. Outros usuários e programas do computador não conseguem consultar nem alterar nada pelo painel. Os apps cuidam da chave sozinhos.
 - Antes de aplicar uma alteração ou religar um port-forward, confere se o contexto ainda aponta para o mesmo cluster.
+- O `kubectl` instalado pelo painel vem de dl.k8s.io e só vai para o lugar se o checksum for o que está fixado no código.
 - Um port-forward aberto atende qualquer programa deste computador, como no `kubectl port-forward`. Encerre o que não estiver usando.
 - Alterações em memória ficam só no processo do servidor, nunca em disco. Nos detalhes, valores de Secret aparecem ocultos.
 - A tela Incidentes lê só os metadados de ConfigMaps e Secrets; os valores nem saem do cluster.
@@ -279,7 +294,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/forwards.mjs` | port-forwards |
 | `lib/write.mjs` | criação, edição e ocultação de Secrets |
 | `lib/pending.mjs` | alterações em memória: guardar, aplicar e reverter |
-| `lib/kubectl.mjs` | execução do kubectl |
+| `lib/kubectl.mjs` | procura, instalação e execução do kubectl |
 | `lib/json.mjs` | JSON sem perder números grandes |
 | `dev.mjs` | reinício automático do `npm run dev` |
 | `public/app.js` | telas de contexto, lista e detalhe |
@@ -287,6 +302,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `public/forms.js` | campos dos formulários e como viram manifesto |
 | `public/editor.js` | janela de criação e edição |
 | `public/pending.js`, `public/diff.js` | nota de alterações, detalhes e comparação |
+| `public/setup.js` | tela de instalação do kubectl |
 | `public/yaml.js` | geração de YAML (usada também pelo servidor) |
 | `public/incidents.js` | tela Incidentes |
 | `public/ai.js`, `public/markdown.js` | cadastro dos agentes, envio e respostas |
@@ -301,4 +317,4 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 
 Arquivos novos em `lib/` e `public/` entram nos apps sozinhos. Um arquivo novo na raiz precisa ser incluído em `macos/build.sh`, `linux/build.mjs` e `windows/build.mjs`.
 
-Os apps levam um Node próprio, baixado de nodejs.org e conferido por checksum. Atualize quando sair versão de segurança: mude a versão e os checksums em `macos/build.sh`, `linux/build.mjs` e `windows/build.mjs`, e `node-version` no workflow. As actions do workflow são fixadas pelo hash do commit; ao atualizar, troque o hash e o comentário com a versão.
+Os apps levam um Node próprio, baixado de nodejs.org e conferido por checksum. Atualize quando sair versão de segurança: mude a versão e os checksums em `macos/build.sh`, `linux/build.mjs` e `windows/build.mjs`, e `node-version` no workflow. A versão do `kubectl` instalado e os checksums ficam em `lib/kubectl.mjs`; o workflow baixa e roda o de cada sistema antes de publicar. As actions do workflow são fixadas pelo hash do commit; ao atualizar, troque o hash e o comentário com a versão.

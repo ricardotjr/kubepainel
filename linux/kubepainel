@@ -3,7 +3,6 @@
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import threading
@@ -153,8 +152,6 @@ class App(Gtk.Application):
         extra = ["/usr/local/bin", "/snap/bin", f"{HOME}/.local/bin", f"{HOME}/bin", f"{HOME}/.krew/bin",
                  "/home/linuxbrew/.linuxbrew/bin", f"{HOME}/google-cloud-sdk/bin"]
         path = os.pathsep.join([os.environ.get("PATH", "/usr/bin:/bin"), *extra])
-        if not shutil.which("kubectl", path=path):
-            return self.fail("Não encontrei o kubectl", "Instale com \"sudo snap install kubectl --classic\" e tente de novo.")
         env = {**os.environ, "PATH": path, "KUBEPAINEL_APP": "1"}
         env.pop("PORT", None)
         os.makedirs(os.path.dirname(LOG), exist_ok=True)

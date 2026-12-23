@@ -59,7 +59,7 @@ export function changelog({ version, previous = '', repo = '', commits, files = 
   const groups = SECTIONS.map(([name, types]) => [name, commits.filter((c) => (types.length ? types.includes(c.type) : !known.has(c.type)))]).filter(([, l]) => l.length);
 
   out.push('## Baixar', '', '| Sistema | Arquivo |', '| --- | --- |', ...FILES(version).map(([os, f]) => `| ${os} | ${url ? `[${f}](${url}/releases/download/${tag}/${f})` : f} |`), '',
-    'Precisa do `kubectl` instalado. Os apps não são assinados, então o sistema avisa na primeira abertura:', '',
+    'Se a máquina não tiver o `kubectl`, o app instala sozinho. Os apps não são assinados, então o sistema avisa na primeira abertura:', '',
     '- **Mac:** depois de copiar para Aplicativos, rode `xattr -dr com.apple.quarantine /Applications/Kubepainel.app`.',
     '- **Windows:** extraia o zip inteiro, abra `Kubepainel.exe` e escolha **Mais informações > Executar assim mesmo**.',
     `- **Ubuntu:** \`sudo apt install ./${FILES(version)[3][1]}\`.`, '', 'O `SHA256SUMS.txt` serve para conferir os downloads.', '');

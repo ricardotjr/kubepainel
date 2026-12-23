@@ -4,6 +4,7 @@ import { helpFor } from './help.js';
 import { openCreate, openEdit, openPending } from './editor.js';
 import { incidentView, resetIncidents } from './incidents.js';
 import { aiReady, answers, openAgents, openAsk, setupAi } from './ai.js';
+import { waitKubectl } from './setup.js';
 import { logView } from './logview.js';
 import { draw as drawPending, pendingFor, refreshPending, setupPending } from './pending.js';
 
@@ -524,6 +525,7 @@ document.addEventListener('keydown', (e) => {
 // ---------- início ----------
 try {
   const want = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+  await waitKubectl($('#list'));
   await loadContexts();
   setupPending({ current: () => S.ctx?.id, envTag, short, onApplied: applied, onKept: kept });
   loadForwards().catch(() => {});

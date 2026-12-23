@@ -71,6 +71,8 @@ jobs:
       - run: npm pkg set "version=${{ needs.preparar.outputs.versao }}"
       - run: command -v kubectl || brew install kubernetes-cli
       - run: npm test
+      - name: Conferir a instalação do kubectl
+        run: node test/kubectl-oficial.mjs
       - run: npm run build:mac
       - name: Conferir o app gerado
         run: node test/smoke.mjs dist/Kubepainel.app/Contents/Helpers/node dist/Kubepainel.app/Contents/Resources/server/server.mjs
@@ -94,6 +96,8 @@ jobs:
         with: { node-version: 24.24.0 }
       - run: npm pkg set "version=${{ needs.preparar.outputs.versao }}"
       - run: npm test
+      - name: Conferir a instalação do kubectl
+        run: node test/kubectl-oficial.mjs
       - run: npm run build:linux
       - name: Instalar e conferir o pacote gerado
         run: |
@@ -122,6 +126,8 @@ jobs:
       - shell: bash
         run: command -v kubectl || choco install kubernetes-cli -y --no-progress
       - run: npm test
+      - name: Conferir a instalação do kubectl
+        run: node test/kubectl-oficial.mjs
       - run: npm run build:windows
       - name: Conferir o servidor do app gerado
         run: node test/smoke.mjs dist/windows/Kubepainel/node.exe dist/windows/Kubepainel/server/server.mjs

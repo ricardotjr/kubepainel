@@ -9,7 +9,7 @@ import { relatedPods, streamLogs } from './lib/logs.mjs';
 import { byLast, eventView } from './lib/events.mjs';
 import { incidents } from './lib/incidents.mjs';
 import { listForwards, startForward, stopAll, stopForward } from './lib/forwards.mjs';
-import { kubectl } from './lib/kubectl.mjs';
+import { kubectl, ready, retry, status } from './lib/kubectl.mjs';
 import { stringify } from './lib/json.mjs';
 import * as pending from './lib/pending.mjs';
 import * as agents from './lib/agents.mjs';
@@ -79,6 +79,7 @@ async function kinds(ctx, refresh) {
 }
 
 const GET = {
+  '/api/kubectl': () => status(),
   '/api/ai': () => ({ providers: PROVIDERS, agents: agents.list(), file: agents.FILE }),
   '/api/contexts': async () => ({ ...await listContexts(), stale: codeStamp() !== startedWith }),
   '/api/forwards': () => listForwards(),
@@ -192,6 +193,7 @@ const POST = {
   '/api/pending/apply': (b) => pending.apply(b.id),
   '/api/pending/discard': async (b) => pending.discard(b.id),
   '/api/forwards/stop': async (b) => { stopForward(String(b.id)); return { ok: true }; },
+  '/api/kubectl/install': () => retry(),
   // Agentes de IA. O navegador não fala com os provedores: o pedido sai daqui, e só quando a pessoa manda.
   '/api/ai/save': (b) => agents.save(b),
   '/api/ai/toggle': (b) => agents.toggle(b.id, b.on),
@@ -289,7 +291,10 @@ server.on('error', (e) => {
   console.error(e.code === 'EADDRINUSE' ? `A porta ${port} já está em uso. Tente: PORT=${port + 1} npm start` : e.message);
   closeAll(); process.exit(1);
 });
-server.on('listening', () => console.log(`kubepainel em http://127.0.0.1:${port}/#key=${KEY}`));
+server.on('listening', () => {
+  console.log(`kubepainel em http://127.0.0.1:${port}/#key=${KEY}`);
+  ready().catch(() => {}); // já começa a instalar o kubectl se ele faltar; a tela mostra o andamento
+});
 listen();
 
 let closing = false;

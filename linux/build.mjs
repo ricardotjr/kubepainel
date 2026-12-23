@@ -76,12 +76,12 @@ Architecture: ${arch}
 Maintainer: kubepainel <kubepainel@localhost>
 Installed-Size: ${Math.ceil(bytes / 1024)}
 Depends: python3, python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1 (>= 2.44), libc6 (>= 2.35), libstdc++6
-Suggests: kubectl
 Section: devel
 Priority: optional
 Description: Painel local para consultar clusters Kubernetes
  Mostra contextos, recursos, manifestos, eventos e logs ao vivo, e abre
- port-forwards. Usa os kubeconfigs de ~/.kube e o kubectl instalado.
+ port-forwards. Usa os kubeconfigs de ~/.kube e instala o
+ kubectl na pasta do usuário se a máquina não tiver.
 `, { mode: 0o644 });
   chmodSync(control, 0o755);
   pack(control, join(tmp, 'control.tar.xz'));

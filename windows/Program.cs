@@ -178,11 +178,6 @@ namespace Kubepainel
             // Instalações recentes nem sempre entram no PATH de quem já estava com a sessão aberta.
             string path = string.Join(";", new[] { Environment.GetEnvironmentVariable("PATH"), Path.Combine(local, @"Microsoft\WinGet\Links"),
                 @"C:\ProgramData\chocolatey\bin", Path.Combine(home, @"scoop\shims"), Path.Combine(home, @".krew\bin"), @"C:\Program Files\Docker\Docker\resources\bin" }.Where(p => !string.IsNullOrEmpty(p)));
-            if (!path.Split(';').Any(HasKubectl))
-            {
-                Fail("Não encontrei o kubectl", "Instale com \"winget install Kubernetes.kubectl\" e tente de novo.", StartServer);
-                return;
-            }
             var info = new ProcessStartInfo(Path.Combine(Base, "node.exe"), "\"" + Path.Combine(Base, "server", "server.mjs") + "\"")
             {
                 WorkingDirectory = home, UseShellExecute = false, CreateNoWindow = true,
@@ -216,11 +211,6 @@ namespace Kubepainel
             server = p;
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
-        }
-
-        static bool HasKubectl(string dir)
-        {
-            try { return dir.Trim() != "" && File.Exists(Path.Combine(dir.Trim().Trim('"'), "kubectl.exe")); } catch (ArgumentException) { return false; }
         }
 
         void Log(string line)
