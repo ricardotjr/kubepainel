@@ -127,7 +127,7 @@ Não há `npm install`: o projeto não tem dependências.
 
 ### Fazer uma mudança e gerar os apps
 
-1. Rode `npm run dev` e abra http://localhost:7070. Mudanças em `public/` aparecem ao recarregar a página. O reinício do servidor encerra os port-forwards abertos.
+1. Rode `npm run dev` e abra http://localhost:7070. Mudanças em `public/` aparecem ao recarregar a página. Com `npm start`, mudanças em `server.mjs` ou `lib/` só valem depois de reiniciar; a tela avisa quando isso falta. O reinício do servidor encerra os port-forwards abertos.
 2. Rode `npm test`.
 3. Rode `npm run build` e instale o que saiu em `dist/`. No Mac, encerre o app aberto com `Cmd+Q` antes de substituir.
 

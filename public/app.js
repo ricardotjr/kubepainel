@@ -29,6 +29,7 @@ const showError = (msg) => { const e = $('#error'); e.hidden = !msg; e.textConte
 async function loadContexts() {
   const r = await api('contexts');
   S.contexts = r.contexts; S.invalid = r.invalid;
+  $('#stale').hidden = r.stale === false; // um servidor antigo nem manda este campo
 }
 const envTag = (env) => env && h(`span.env.${env}`, null, envName[env]);
 

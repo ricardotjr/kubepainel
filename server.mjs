@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { readdirSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { findContext, listContexts } from './lib/contexts.mjs';
@@ -17,6 +18,15 @@ const allowedHost = (h) => h === `localhost:${port}` || h === `127.0.0.1:${port}
 const PUBLIC = join(import.meta.dirname, 'public');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+
+// O código em public/ vale ao recarregar a página; o do servidor, só ao reiniciar. A tela avisa quando os dois divergem.
+const codeStamp = () => {
+  const dir = import.meta.dirname;
+  try {
+    return ['server.mjs', 'public/yaml.js', ...readdirSync(join(dir, 'lib')).map((f) => join('lib', f))].map((f) => `${f}:${statSync(join(dir, f)).mtimeMs}`).join();
+  } catch { return ''; }
+};
+const startedWith = codeStamp();
 
 const NAME = /^[a-z0-9]([a-z0-9.:_-]*[a-z0-9])?$/i;
 const GV = /^([a-z0-9.-]+\/)?v[a-z0-9]+$/;
@@ -63,7 +73,7 @@ const eventView = (e) => ({
 const byLast = (a, b) => String(b.last).localeCompare(String(a.last));
 
 const GET = {
-  '/api/contexts': () => listContexts(),
+  '/api/contexts': async () => ({ ...await listContexts(), stale: codeStamp() !== startedWith }),
   '/api/forwards': () => listForwards(),
   '/api/namespaces': async (q, ctx) =>
     (await getJSON(ctx, '/api/v1/namespaces')).items.map((n) => n.metadata.name).sort(),
