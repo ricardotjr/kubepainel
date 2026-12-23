@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { toYAML } from '../lib/yaml.mjs';
+import { toYAML } from '../public/yaml.js';
 import { envOf } from '../lib/contexts.mjs';
 
 test('YAML preserva os valores (conferido pelo parser do kubectl)', () => {

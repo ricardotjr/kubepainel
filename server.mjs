@@ -6,7 +6,8 @@ import { apiPath, closeAll, getJSON } from './lib/cluster.mjs';
 import { relatedPods, streamLogs } from './lib/logs.mjs';
 import { listForwards, startForward, stopAll, stopForward } from './lib/forwards.mjs';
 import { kubectl } from './lib/kubectl.mjs';
-import { toYAML } from './lib/yaml.mjs';
+import { create, decode, isSecret, mask, replace } from './lib/write.mjs';
+import { toYAML } from './public/yaml.js';
 
 // Dentro do app do macOS: porta própria, com alternativas, e o servidor morre junto com a janela.
 const IN_APP = process.env.KUBEPAINEL_APP === '1';
@@ -45,14 +46,13 @@ async function kinds(ctx, refresh) {
     const t = line.trim().split(/\s+/);
     const i = t.findIndex((x, n) => n >= 2 && (x === 'true' || x === 'false'));
     if (i < 0) return [];
-    return [{ resource: t[0], short: i === 3 ? t[1] : '', gv: t[i - 1], namespaced: t[i] === 'true', kind: t[i + 1] }];
+    return [{ resource: t[0], short: i === 3 ? t[1] : '', gv: t[i - 1], namespaced: t[i] === 'true', kind: t[i + 1], create: /\bcreate\b/.test(t[i + 2] ?? ''), update: /\bupdate\b/.test(t[i + 2] ?? '') }];
   });
   if (!list.length) throw bad('O cluster não informou nenhum tipo de recurso. Seu usuário tem permissão de leitura?', 502);
   kindCache.set(ctx.id, { at: Date.now(), list });
   return list;
 }
 
-const LAST = 'kubectl.kubernetes.io/last-applied-configuration';
 const eventView = (e) => ({
   type: e.type, reason: e.reason, message: e.message ?? e.note ?? '', count: e.series?.count ?? e.count ?? 1,
   last: e.series?.lastObservedTime ?? e.lastTimestamp ?? e.eventTime ?? e.metadata.creationTimestamp,
@@ -68,6 +68,15 @@ const GET = {
   '/api/namespaces': async (q, ctx) =>
     (await getJSON(ctx, '/api/v1/namespaces')).items.map((n) => n.metadata.name).sort(),
   '/api/kinds': (q, ctx) => kinds(ctx, q.refresh),
+  // Campos de um tipo, para montar o formulário de criação.
+  '/api/schema': async (q, ctx) => {
+    if (!GV.test(q.gv ?? '')) throw bad('apiVersion inválida');
+    const [group, version] = q.gv.includes('/') ? q.gv.split('/') : ['', q.gv];
+    const defs = (await getJSON(ctx, `/openapi/v3/${group ? 'apis' : 'api'}/${q.gv}`)).components?.schemas ?? {};
+    const root = Object.keys(defs).find((n) => defs[n]['x-kubernetes-group-version-kind']?.some((g) => g.kind === q.kind && g.group === group && g.version === version));
+    if (!root) throw bad('O cluster não descreve os campos deste tipo.', 404);
+    return { root, defs };
+  },
   '/api/list': async (q, ctx) => {
     const t = await getJSON(ctx, apiPath(refOf(q, false), { limit: 1000 }), {
       accept: 'application/json;as=Table;v=v1;g=meta.k8s.io,application/json',
@@ -86,22 +95,21 @@ const GET = {
     const ref = refOf(q);
     const obj = await getJSON(ctx, apiPath(ref));
     delete obj.metadata.managedFields;
-    let decoded;
-    const secret = ref.gv === 'v1' && ref.resource === 'secrets';
-    if (secret) {
-      if (q.reveal) decoded = Object.fromEntries(Object.entries(obj.data ?? {}).map(([k, v]) => [k, Buffer.from(v, 'base64').toString('utf8')]));
-      else {
-        for (const k of Object.keys(obj.data ?? {})) obj.data[k] = '*** oculto ***';
-        if (obj.metadata.annotations?.[LAST]) obj.metadata.annotations[LAST] = '*** oculto ***';
-      }
-    }
+    const secretKeys = isSecret(ref) ? mask(obj) : undefined;
     const { apiVersion, kind, metadata, ...rest } = obj;
     const s = obj.spec ?? {};
     const containers = ref.resource === 'pods' ? s.containers : s.template?.spec?.containers;
     const ports = ref.gv === 'v1' && ref.resource === 'services'
       ? (s.ports ?? []).map((p) => ({ port: p.port, label: p.name || '', proto: p.protocol }))
       : (containers ?? []).flatMap((c) => (c.ports ?? []).map((p) => ({ port: p.containerPort, label: p.name || c.name, proto: p.protocol })));
-    return { yaml: toYAML({ apiVersion, kind, metadata, ...rest }), secret, decoded, ports: ports.filter((p) => (p.proto ?? 'TCP') === 'TCP') };
+    return { yaml: toYAML({ apiVersion, kind, metadata, ...rest }), secretKeys, ports: ports.filter((p) => (p.proto ?? 'TCP') === 'TCP') };
+  },
+  '/api/secret': async (q, ctx) => {
+    const ref = refOf(q);
+    if (!isSecret(ref)) throw bad('Só para Secrets');
+    const { data = {} } = await getJSON(ctx, apiPath(ref));
+    if (!Object.hasOwn(data, q.key ?? '')) throw bad('Esta chave não existe mais. Atualize a tela.', 404);
+    return decode(data[q.key]);
   },
   '/api/describe': async (q, ctx) => {
     const ref = refOf(q);
@@ -145,6 +153,17 @@ const POST = {
     }
     return startForward(ctx, { ...b, resource, name });
   },
+  '/api/create': async (b) => {
+    const ctx = await findContext(b.ctx);
+    if (typeof b.yaml !== 'string' || !b.yaml.trim()) throw bad('O YAML está vazio');
+    if (b.ns && !NAME.test(b.ns)) throw bad('Namespace inválido');
+    return create(ctx, { yaml: b.yaml, ns: b.ns, dryRun: b.dryRun !== false });
+  },
+  '/api/replace': async (b) => {
+    const ctx = await findContext(b.ctx), ref = refOf(b);
+    if (typeof b.yaml !== 'string' || !b.yaml.trim()) throw bad('O YAML está vazio');
+    return replace(ctx, ref, { yaml: b.yaml, kind: b.kind, dryRun: b.dryRun !== false });
+  },
   '/api/forwards/stop': async (b) => { stopForward(String(b.id)); return { ok: true }; },
 };
 
@@ -167,7 +186,7 @@ async function logs(req, res, q) {
 
 async function body(req) {
   let s = '';
-  for await (const c of req) { s += c; if (s.length > 10_000) throw bad('Corpo grande demais', 413); }
+  for await (const c of req) { s += c; if (s.length > 3_000_000) throw bad('Corpo grande demais', 413); }
   try { return JSON.parse(s); } catch { throw bad('JSON inválido'); }
 }
 

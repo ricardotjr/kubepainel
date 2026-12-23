@@ -1,6 +1,7 @@
 import { $, age, api, copy, h, picker, post, store, toast } from './ui.js';
 import { CRD, apiGroup, customKinds, findKind, isCustom, keyOf, nativeGroups } from './groups.js';
 import { helpFor } from './help.js';
+import { openCreate, openEdit } from './editor.js';
 import { logView } from './logview.js';
 
 const HAS_LOGS = new Set(['pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'replicationcontrollers', 'jobs', 'cronjobs', 'services']);
@@ -53,6 +54,7 @@ async function selectContext(ctx, want = {}) {
   $('#top').dataset.env = ctx.env;
   const t = $('#envTag'); t.hidden = !ctx.env; t.className = `env ${ctx.env}`; t.textContent = envName[ctx.env] ?? '';
   document.title = `${short(ctx.name)} · kubepainel`;
+  $('#addBtn').hidden = true;
   $('#kinds').replaceChildren(h('div.empty', null, 'Conectando…'));
   $('#list').replaceChildren(); $('#bar').hidden = true; showError('');
   saveHash();
@@ -68,7 +70,7 @@ async function selectContext(ctx, want = {}) {
   if (S.ctx !== ctx) return;
   // Um recurso pode existir em várias versões/grupos; "events" já tem visão própria.
   S.kinds = kinds.filter((k) => k.resource !== 'events');
-  $('#kindFilter').disabled = false;
+  $('#kindFilter').disabled = false; $('#addBtn').hidden = false;
   const prev = want.kind ?? (S.kind === EVENTS ? EVENTS : S.kind && keyOf(S.kind)) ?? 'pods';
   selectKind(prev === EVENTS ? EVENTS : S.kinds.find((k) => keyOf(k) === prev) ?? S.kinds.find((k) => keyOf(k) === 'pods') ?? S.kinds[0]);
   if (want.name && S.kind !== EVENTS) openDetail({ name: want.name, ns: want.ons ?? '' }, want.tab);
@@ -268,6 +270,20 @@ function jump(e) {
   selectKind(k); openDetail({ name: e.name, ns: k.namespaced ? e.ns : '' }, 'events');
 }
 
+// ---------- criar ----------
+$('#addBtn').onclick = () => openCreate({
+  ctx: S.ctx, env: envTag(S.ctx.env), ns: S.ns, kinds: S.kinds, kind: S.kind, namespaces: S.namespaces,
+  onDone: ({ items }) => {
+    toast(`Criado: ${items.map((i) => `${i.kind}/${i.name}`).join(', ')}`);
+    const it = items[0], k = it && findKind(S.kinds, it);
+    if (!k) return loadList();
+    if (k.kind === 'Namespace') S.namespaces = [...new Set([...S.namespaces, it.name])].sort();
+    if (k.kind === 'CustomResourceDefinition') api('kinds', { ctx: S.ctx.id, refresh: 1 }).then((l) => { S.kinds = l.filter((x) => x.resource !== 'events'); S.kind = S.kinds.find((x) => keyOf(x) === keyOf(S.kind)) ?? S.kind; drawKinds(); }, () => {});
+    if (it.ns && S.ns && S.ns !== it.ns) { S.ns = it.ns; drawNs(); } // mostra onde foi criado
+    selectKind(k); openDetail({ name: it.name, ns: k.namespaced ? it.ns : '' }, 'manifest');
+  },
+});
+
 $('#toCrds').onclick = () => { closeDetail(); selectKind(crdKind()); };
 $('#rowFilter').oninput = drawList;
 $('#wide').onchange = drawList;
@@ -312,13 +328,14 @@ function openDetail(row, tab) {
 }
 
 /** Texto com busca que destaca e rola até a primeira ocorrência. */
-function textPane(text, yaml, ...tools) {
+function textPane(text, yaml, tools = [], lineExtra) {
   const pre = h('pre');
   const find = h('input', { type: 'search', placeholder: 'Buscar no texto…', ariaLabel: 'Buscar no texto' });
   const n = h('span.dim');
   const draw = () => {
     const w = find.value.toLowerCase();
     let hits = 0;
+    const extra = lineExtra?.();
     pre.replaceChildren(...text.split('\n').map((l) => {
       const el = h('div');
       const add = (s, cls) => {
@@ -330,6 +347,8 @@ function textPane(text, yaml, ...tools) {
       };
       const m = yaml && !w && /^(\s*(?:- )*)([^\s:"][^:]*:)(?=\s|$)(.*)$/.exec(l);
       if (m) { add(m[1]); add(m[2], 'yk'); add(m[3]); } else add(l || '\u200b');
+      const more = extra?.(l);
+      if (more) el.append(...more);
       return el;
     }));
     n.textContent = w ? `${hits} ocorrência${hits === 1 ? '' : 's'}` : '';
@@ -341,16 +360,47 @@ function textPane(text, yaml, ...tools) {
   return [h('div.tools', null, find, n, h('span.grow'), ...tools, h('button', { onclick: () => copy(text) }, 'Copiar')), h('div.scroll', null, pre)];
 }
 
+/** Um olho por chave do Secret: busca, decodifica e mostra só aquele valor. */
+function secretEyes(ref, keys) {
+  const cells = keys.map((key) => {
+    const out = h('span.secret', { hidden: true });
+    let shown = false;
+    const paintEye = () => { eye.ariaLabel = eye.title = `${shown ? 'Ocultar' : 'Mostrar'} o valor de ${key}`; eye.setAttribute('aria-pressed', String(shown)); eye.classList.toggle('on', shown); };
+    const eye = h('button.eye', { type: 'button', onclick: async () => {
+      if (shown) { shown = false; out.hidden = true; out.replaceChildren(); paintEye(); return; }
+      eye.disabled = true;
+      try {
+        const v = await api('secret', { ...ref, key });
+        out.replaceChildren(...(v.binary !== undefined ? [h('span.dim', null, `Conteúdo binário, ${v.binary} bytes`)]
+          : v.text === '' ? [h('span.dim', null, '(vazio)')] : [h('span', null, v.text), h('button', { type: 'button', onclick: () => copy(v.text) }, 'Copiar')]));
+        shown = true; out.hidden = false;
+      } catch (e) { toast(e.message); }
+      eye.disabled = false; paintEye();
+    } }, '👁');
+    paintEye();
+    return [eye, out];
+  });
+  // As chaves saem no YAML na mesma ordem; só o bloco data tem recuo de dois espaços.
+  return () => { let n = 0; return (line) => (/^  \S.*: "\*\*\* oculto \*\*\*"$/.test(line) ? cells[n++] : null); };
+}
+
 const PANES = {
-  async manifest(ref, pane, ok, reveal) {
-    const r = await api('manifest', { ...ref, reveal: reveal ? 1 : '' });
+  async manifest(ref, pane, ok) {
+    const { ctx, kind } = S;
+    const r = await api('manifest', ref);
     if (!ok()) return;
-    const again = (v) => () => PANES.manifest(ref, pane, ok, v).catch((e) => { if (ok()) toast(e.message); });
-    const tools = r.secret ? [h('button', { onclick: again(!reveal) }, reveal ? 'Ocultar valores' : 'Revelar valores')] : [];
-    pane.replaceChildren(...textPane(r.yaml, true, ...tools));
-    if (r.decoded) {
-      pane.children[0].after(h('div.tools', null, h('div', null, Object.entries(r.decoded).map(([k, v]) => h('div.exp', null, h('div', null, h('b.mono', null, k), h('button', { onclick: () => copy(v) }, 'Copiar')), h('span.mono', null, v.length > 400 ? `${v.slice(0, 400)}…` : v))))));
-    }
+    const edit = h('button', { onclick: async () => {
+      edit.disabled = true;
+      try {
+        await openEdit({ ctx, env: envTag(ctx.env), kind, ref, onDone: () => {
+          toast(`${kind.kind}/${ref.name} salvo`);
+          loadList(true);
+          if (ok()) PANES.manifest(ref, pane, ok).catch((e) => toast(e.message));
+        } });
+      } catch (e) { toast(e.message); }
+      edit.disabled = false;
+    } }, 'Editar');
+    pane.replaceChildren(...textPane(r.yaml, true, kind.update ? [edit] : [], r.secretKeys && secretEyes(ref, r.secretKeys)));
   },
   async describe(ref, pane, ok) {
     const r = await api('describe', ref);
@@ -404,6 +454,7 @@ document.addEventListener('mousedown', (e) => { if (!$('#pfPanel').contains(e.ta
 setInterval(() => { if (!document.hidden && (Number($('#pfCount').textContent) || !$('#pfPanel').hidden)) loadForwards().catch(() => {}); }, 5000);
 
 document.addEventListener('keydown', (e) => {
+  if ($('#dlg').open) return;
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') { e.preventDefault(); setSide($('#side').hidden); return; }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape' && !$('#tip').hidden) { hideTip(); return; }

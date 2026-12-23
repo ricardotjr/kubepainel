@@ -1,6 +1,6 @@
 # kubepainel
 
-Painel local para consultar clusters Kubernetes pelo navegador. Usa os mesmos kubeconfigs do kubie e o `kubectl` já instalado. Não tem dependências npm.
+Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo navegador. Usa os mesmos kubeconfigs do kubie e o `kubectl` já instalado. Não tem dependências npm.
 
 ## Gerar os apps
 
@@ -65,6 +65,22 @@ Os tipos criados por CRD (do seu projeto ou de produtos como Kong e Calico) não
 
 O `?` ao lado de cada componente explica o que ele é e para que serve. Os textos ficam em `public/help.js`.
 
+## Criar e editar
+
+O botão `+`, no canto da lista, abre a criação do tipo que está na tela; dá para trocar o componente ali mesmo.
+
+- **Formulário:** os tipos mais usados têm campos próprios. Os demais, inclusive os de CRD, têm os campos montados a partir do esquema do cluster, com as descrições originais.
+- **YAML:** mostra o que o formulário gerou e aceita ajustes ou um manifesto colado. Voltar ao formulário descarta o que foi mudado no YAML.
+- **Validar:** pergunta ao cluster se ele aceitaria, sem gravar.
+
+Criar nunca altera o que já existe: se o nome estiver em uso, o cluster recusa.
+
+Para mudar um recurso, abra o **Manifesto** e clique em **Editar**. Se alguém o alterou enquanto você editava, nada é salvo. Em clusters de produção, criar e salvar pedem uma confirmação.
+
+### Secrets
+
+Os valores aparecem ocultos. O 👁 de cada linha decodifica e mostra só aquele valor. Na edição eles continuam ocultos: deixe `*** oculto ***` no que não muda e escreva valores novos, sem base64, em `stringData`.
+
 ## Filtro de logs
 
 Os termos se somam. Campos são lidos de logs em JSON ou `chave=valor`.
@@ -84,9 +100,9 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 
 ## Segurança
 
-- Só consulta: o acesso ao cluster passa por um `kubectl proxy` que recusa POST, PUT, PATCH e DELETE. A exceção é o port-forward, aberto quando você pede.
+- As consultas passam por um `kubectl proxy` que recusa POST, PUT, PATCH e DELETE. O painel só grava quando você clica em Criar (`kubectl create`) ou Salvar (`kubectl replace`), com as permissões do seu usuário. Ele não apaga recursos.
 - Atende somente em `127.0.0.1` e recusa pedidos vindos de outros sites.
-- Valores de Secret ficam ocultos no manifesto até você clicar em "Revelar valores".
+- Valores de Secret não chegam à tela até você clicar no 👁 da linha.
 
 ## Configuração
 
@@ -126,9 +142,13 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/cluster.mjs` | acesso à API do cluster pelo `kubectl proxy` |
 | `lib/logs.mjs` | logs ao vivo por pod ou workload |
 | `lib/forwards.mjs` | port-forwards |
-| `lib/kubectl.mjs`, `lib/yaml.mjs` | execução do kubectl e geração de YAML |
+| `lib/write.mjs` | criação, edição e ocultação de Secrets |
+| `lib/kubectl.mjs` | execução do kubectl |
 | `public/app.js` | telas de contexto, lista e detalhe |
 | `public/groups.js`, `public/help.js` | grupos e ajuda do menu lateral |
+| `public/forms.js` | campos dos formulários e como viram manifesto |
+| `public/editor.js` | janela de criação e edição |
+| `public/yaml.js` | geração de YAML (usada também pelo servidor) |
 | `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |
 | `public/ui.js`, `public/style.css` | peças de interface e estilo |
 | `macos/` | janela em Swift, ícone e build do `.app` |
