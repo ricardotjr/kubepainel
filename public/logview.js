@@ -10,7 +10,7 @@ function clock(ts) {
   return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${t}`;
 }
 
-export function logView(ref, root) {
+export function logView(ref, root, { previous } = {}) {
   let entries = [], filter = compile(''), es, paused = false, pending = 0, total = 0, matched = 0, raw = store.get('logRaw', false), alive = true;
   const isPod = ref.resource === 'pods';
   const opt = (v, t) => h('option', { value: v }, t);
@@ -21,7 +21,7 @@ export function logView(ref, root) {
   const tail = h('select', { ariaLabel: 'Quantidade inicial' }, opt(100, 'Últimas 100'), opt(500, 'Últimas 500'), opt(2000, 'Últimas 2.000'), opt(10000, 'Últimas 10.000'));
   const since = h('select', { ariaLabel: 'Período' }, opt('', 'Qualquer hora'), opt(300, 'Últimos 5 min'), opt(1800, 'Últimos 30 min'), opt(3600, 'Última 1 h'), opt(21600, 'Últimas 6 h'));
   tail.value = '500';
-  const prev = h('input', { type: 'checkbox' });
+  const prev = h('input', { type: 'checkbox', checked: !!previous });
   const rawBox = h('input', { type: 'checkbox', checked: raw });
   const pause = h('button', { onclick: () => setPaused(!paused) }, 'Pausar');
   const log = h('div.log', { tabIndex: 0 });

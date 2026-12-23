@@ -6,6 +6,8 @@ import { extname, join } from 'node:path';
 import { findContext, listContexts } from './lib/contexts.mjs';
 import { apiPath, closeAll, getJSON } from './lib/cluster.mjs';
 import { relatedPods, streamLogs } from './lib/logs.mjs';
+import { byLast, eventView } from './lib/events.mjs';
+import { incidents } from './lib/incidents.mjs';
 import { listForwards, startForward, stopAll, stopForward } from './lib/forwards.mjs';
 import { kubectl } from './lib/kubectl.mjs';
 import { stringify } from './lib/json.mjs';
@@ -73,15 +75,6 @@ async function kinds(ctx, refresh) {
   return list;
 }
 
-const eventView = (e) => ({
-  type: e.type, reason: e.reason, message: e.message ?? e.note ?? '', count: e.series?.count ?? e.count ?? 1,
-  last: e.series?.lastObservedTime ?? e.lastTimestamp ?? e.eventTime ?? e.metadata.creationTimestamp,
-  first: e.firstTimestamp ?? e.eventTime ?? e.metadata.creationTimestamp,
-  kind: e.involvedObject?.kind, gv: e.involvedObject?.apiVersion || undefined, name: e.involvedObject?.name, ns: e.involvedObject?.namespace ?? '',
-  source: e.source?.component || e.reportingComponent || '',
-});
-const byLast = (a, b) => String(b.last).localeCompare(String(a.last));
-
 const GET = {
   '/api/contexts': async () => ({ ...await listContexts(), stale: codeStamp() !== startedWith }),
   '/api/forwards': () => listForwards(),
@@ -146,6 +139,10 @@ const GET = {
     } catch (e) { throw bad((e.stderr || e.message).trim(), 502); }
     // O kubectl mostra aberto o token de uma ServiceAccount.
     return { text: isSecret(ref) ? describeSecret(text, await getJSON(ctx, apiPath(ref))) : text };
+  },
+  '/api/incidents': (q, ctx) => {
+    if (q.ns && !NAME.test(q.ns)) throw bad('Namespace inválido');
+    return incidents(ctx, q.ns || '');
   },
   '/api/events': async (q, ctx) => {
     if (!q.name) {

@@ -2,25 +2,30 @@ import { $, age, api, copy, h, picker, post, store, toast } from './ui.js';
 import { CRD, apiGroup, customKinds, findKind, isCustom, keyOf, nativeGroups } from './groups.js';
 import { helpFor } from './help.js';
 import { openCreate, openEdit, openPending } from './editor.js';
+import { incidentView, resetIncidents } from './incidents.js';
 import { logView } from './logview.js';
 import { draw as drawPending, pendingFor, refreshPending, setupPending } from './pending.js';
 
 const HAS_LOGS = new Set(['pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'replicationcontrollers', 'jobs', 'cronjobs', 'services']);
 const HAS_PF = new Set(['pods', 'services', 'deployments', 'statefulsets', 'replicasets', 'daemonsets']);
 const BUILTIN = /^(v1|apps\/.*|batch\/.*)$/;
-const EVENTS = 'events!';
+const EVENTS = 'events!', INCIDENTS = 'incidents!';
+// Telas que não são a lista de um tipo.
+const VIEWS = { [INCIDENTS]: 'Incidentes', [EVENTS]: 'Eventos' }, VIEW_SEARCH = { [INCIDENTS]: 'incidentes problemas diagnóstico linha do tempo', [EVENTS]: 'eventos events' };
+const isView = (k) => typeof k === 'string';
+const kindId = (k) => (isView(k) ? k : k && keyOf(k));
 
 const S = { contexts: [], ctx: null, ns: '', namespaces: [], kinds: [], kind: null, data: null, sort: null, sel: null, tab: 'manifest' };
 const short = (n) => n.replace(/^kube-user@/, '');
 const envName = { prod: 'produção', pre: 'pré-produção', dev: 'dev' };
-let listSeq = 0, listBusy = false, cleanup = null, detailSeq = 0;
+let listSeq = 0, listBusy = false, loadedAt = 0, cleanup = null, detailSeq = 0;
 
 // ---------- estado na URL: recarregar ou compartilhar a aba mantém o lugar ----------
 function saveHash() {
   const p = new URLSearchParams();
   if (S.ctx) { p.set('ctx', S.ctx.id); p.set('ns', S.ns); }
-  if (S.kind) p.set('kind', S.kind === EVENTS ? EVENTS : keyOf(S.kind));
-  if (S.sel) { p.set('name', S.sel.name); p.set('ons', S.sel.ns); p.set('tab', S.tab); }
+  if (S.kind) p.set('kind', kindId(S.kind));
+  if (S.sel && S.sel.k === S.kind) { p.set('name', S.sel.name); p.set('ons', S.sel.ns); p.set('tab', S.tab); }
   history.replaceState(null, '', `#${p}`);
 }
 
@@ -48,6 +53,7 @@ $('#ctxBtn').onclick = async (e) => {
 
 async function selectContext(ctx, want = {}) {
   closeDetail();
+  resetIncidents();
   listSeq++; listBusy = false; // uma lista ainda a caminho é do cluster anterior
   const defaults = store.get('defaultNs', {});
   Object.assign(S, { ctx, ns: want.ns ?? defaults[ctx.id] ?? (ctx.namespace || 'default'), namespaces: [], kinds: [], data: null });
@@ -75,9 +81,9 @@ async function selectContext(ctx, want = {}) {
   // Um recurso pode existir em várias versões/grupos; "events" já tem visão própria.
   S.kinds = kinds.filter((k) => k.resource !== 'events');
   $('#kindFilter').disabled = false;
-  const prev = want.kind ?? (S.kind === EVENTS ? EVENTS : S.kind && keyOf(S.kind)) ?? 'pods';
-  selectKind(prev === EVENTS ? EVENTS : S.kinds.find((k) => keyOf(k) === prev) ?? S.kinds.find((k) => keyOf(k) === 'pods') ?? S.kinds[0]);
-  if (want.name && S.kind !== EVENTS) openDetail({ name: want.name, ns: want.ons ?? '' }, want.tab);
+  const prev = want.kind ?? kindId(S.kind) ?? 'pods';
+  selectKind(Object.hasOwn(VIEWS, prev) ? prev : S.kinds.find((k) => keyOf(k) === prev) ?? S.kinds.find((k) => keyOf(k) === 'pods') ?? S.kinds[0]);
+  if (want.name && !isView(S.kind)) openDetail({ name: want.name, ns: want.ons ?? '' }, want.tab);
 }
 
 let redrawNs = null; // seletor de namespace aberto enquanto a lista ainda carrega
@@ -95,7 +101,7 @@ $('#nsBtn').onclick = (e) => {
       const all = [...new Set([...(def ? [def] : []), ...S.namespaces, ...(S.ns ? [S.ns] : [])])];
       return [{ value: '', current: !S.ns, label: 'Todos os namespaces', search: 'todos all', extra: star('') }, ...all.map((n) => ({ value: n, current: n === S.ns, label: n, search: n, extra: star(n) }))];
     },
-    onPick: (ns) => { S.ns = ns; drawNs(); closeDetail(); S.data = null; saveHash(); loadList(); },
+    onPick: (ns) => { S.ns = ns; drawNs(); closeDetail(); resetIncidents(); S.data = null; saveHash(); loadList(); },
   });
 };
 
@@ -136,14 +142,14 @@ function group(title, kids) {
 }
 function drawKinds() {
   hideTip();
-  $('#kindBtn b').textContent = S.kind === EVENTS ? 'Eventos' : S.kind?.kind ?? '—';
+  $('#kindBtn b').textContent = VIEWS[S.kind] ?? S.kind?.kind ?? '—';
   const words = $('#kindFilter').value.toLowerCase().split(/\s+/).filter(Boolean);
   const match = (text) => words.every((w) => text.toLowerCase().includes(w));
   const btn = (k, label, hint, on = S.kind === k) => h('div.item', null,
-    h(`button.kind${on ? '.on' : ''}`, { title: k === EVENTS ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label, hint && h('small', null, hint)),
-    helpButton(k === EVENTS ? null : k));
+    h(`button.kind${on ? '.on' : ''}`, { title: isView(k) ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label, hint && h('small', null, hint)),
+    helpButton(k));
   const out = [];
-  if (match('eventos events')) out.push(btn(EVENTS, 'Eventos'));
+  for (const [id, label] of Object.entries(VIEWS)) if (match(VIEW_SEARCH[id])) out.push(btn(id, label));
   for (const g of nativeGroups(S.kinds)) {
     const items = g.items.filter((k) => match(searchText(k, g.title)));
     if (!items.length) continue;
@@ -154,7 +160,7 @@ function drawKinds() {
   }
   const crd = crdKind();
   // Os tipos criados por CRD não entram no menu; aparecem só na busca.
-  if (crd && (!words.length || match(searchText(crd)))) out.push(h('div.solo', null, btn(crd, 'CustomResourceDefinition', '', S.kind === crd || (S.kind && S.kind !== EVENTS && isCustom(S.kind)))));
+  if (crd && (!words.length || match(searchText(crd)))) out.push(h('div.solo', null, btn(crd, 'CustomResourceDefinition', '', S.kind === crd || (S.kind && !isView(S.kind) && isCustom(S.kind)))));
   const custom = words.length ? customKinds(S.kinds).filter((k) => match(searchText(k))) : [];
   if (custom.length) out.push(h('details.group', { open: true }, h('summary', null, 'Tipos de CRD'), custom.map((k) => btn(k, k.kind, apiGroup(k)))));
   if (!out.length) out.push(h('div.empty', null, 'Nenhum tipo encontrado'));
@@ -179,7 +185,7 @@ $('#kindBtn').onclick = (e) => { redrawNs = null; picker(e.currentTarget, {
     if (!S.kinds.length) return [];
     const item = (k, title) => ({ value: k, current: k === S.kind, label: k.kind, search: searchText(k, title), extra: () => h('span.dim', null, title ?? apiGroup(k)) });
     const crd = crdKind();
-    return [{ value: EVENTS, current: S.kind === EVENTS, label: 'Eventos', search: 'eventos events' },
+    return [...Object.entries(VIEWS).map(([id, label]) => ({ value: id, current: S.kind === id, label, search: VIEW_SEARCH[id] })),
       ...nativeGroups(S.kinds).flatMap((g) => g.items.map((k) => item(k, g.title))), ...(crd ? [item(crd, 'CRD')] : []),
       ...($('#pop input').value.trim() ? customKinds(S.kinds).map((k) => item(k)) : [])];
   },
@@ -190,13 +196,14 @@ function selectKind(k) {
   Object.assign(S, { kind: k, data: null, sort: null });
   $('#rowFilter').value = '';
   $('#bar').hidden = false;
-  $('#title').textContent = k === EVENTS ? 'Eventos' : k.kind;
+  $('#title').textContent = VIEWS[k] ?? k.kind;
   const add = $('#addBtn');
   add.hidden = !k.create; // eventos e tipos que o cluster não deixa criar
   add.title = add.ariaLabel = `Criar ${k.kind}`;
-  $('#toCrds').hidden = k === EVENTS || !isCustom(k);
+  $('#toCrds').hidden = isView(k) || !isCustom(k);
   $('#warnOnly').hidden = k !== EVENTS;
-  $('#wide').parentElement.hidden = k === EVENTS;
+  $('#wide').parentElement.hidden = isView(k);
+  $('#auto').parentElement.title = k === INCIDENTS ? 'Analisar de novo a cada 30 segundos, ou a cada minuto com todos os namespaces' : 'Atualizar a cada 5 segundos';
   drawKinds(); saveHash(); loadList();
 }
 
@@ -204,14 +211,16 @@ function selectKind(k) {
 async function loadList(quiet) {
   if (!S.ctx || !S.kind) return;
   const seq = ++listSeq, { kind, ctx } = S;
-  if (!quiet) { showError(''); $('#count').textContent = ''; if (!S.data) $('#list').replaceChildren(h('div.empty', null, 'Carregando…')); }
+  if (!quiet) { showError(''); $('#count').textContent = ''; if (!S.data) $('#list').replaceChildren(h('div.empty', null, kind === INCIDENTS ? 'Analisando…' : 'Carregando…')); }
   listBusy = true;
   try {
-    const data = kind === EVENTS
-      ? await api('events', { ctx: ctx.id, ns: S.ns })
+    const data = isView(kind)
+      ? await api(kind === EVENTS ? 'events' : 'incidents', { ctx: ctx.id, ns: S.ns })
       : await api('list', { ctx: ctx.id, gv: kind.gv, resource: kind.resource, ns: kind.namespaced ? S.ns : '' });
     if (seq !== listSeq) return;
-    S.data = data; showError(''); drawList();
+    S.data = data; loadedAt = Date.now(); showError('');
+    if (quiet && kind === INCIDENTS && String(getSelection())) return; // não apaga o texto que está sendo copiado
+    drawList();
   } catch (e) {
     if (seq !== listSeq) return;
     showError(e.message);
@@ -237,6 +246,7 @@ function sortVal(v) {
 function drawList() {
   if (!S.data) return;
   if (S.kind === EVENTS) return drawEvents();
+  if (S.kind === INCIDENTS) return drawIncidents();
   const { columns, rows, more } = S.data;
   const wide = $('#wide').checked, allNs = S.kind.namespaced && !S.ns;
   const cols = columns.map((c, i) => ({ ...c, i })).filter((c) => wide || !c.wide);
@@ -270,6 +280,14 @@ function drawEvents() {
   $('#count').textContent = String(evs.length);
   if (!evs.length) return $('#list').replaceChildren(h('div.empty', null, S.data.length ? 'Nada passa no filtro.' : 'Nenhum evento recente. O cluster costuma guardar só a última hora.'));
   paint(eventTable(evs, !S.ns, true));
+}
+function drawIncidents() {
+  $('#count').textContent = String(S.data.problems.length);
+  paint(incidentView({
+    data: S.data, words: $('#rowFilter').value.toLowerCase().split(/\s+/).filter(Boolean), showNs: !S.ns, where: S.ns ? `em ${S.ns}` : 'no cluster', redraw: drawList,
+    canOpen: (r) => !!findKind(S.kinds, r),
+    openRef: (r, tab = r.kind === 'Pod' ? 'events' : 'manifest', opts) => { const k = findKind(S.kinds, r); openDetail({ name: r.name, ns: k.namespaced ? r.ns : '' }, tab, k, opts); },
+  }));
 }
 function jump(e) {
   const k = findKind(S.kinds, e);
@@ -308,7 +326,7 @@ function applied(done) {
     api('kinds', { ctx: ctx.id, refresh: 1 }).then((l) => {
       if (S.ctx !== ctx) return;
       S.kinds = l.filter((x) => x.resource !== 'events');
-      if (S.kind !== EVENTS) S.kind = S.kinds.find((x) => keyOf(x) === keyOf(S.kind)) ?? S.kind;
+      if (!isView(S.kind)) S.kind = S.kinds.find((x) => keyOf(x) === keyOf(S.kind)) ?? S.kind;
       drawKinds();
     }, () => {});
   }
@@ -319,7 +337,7 @@ function applied(done) {
     return;
   }
   loadList(true);
-  if (S.sel && S.tab === 'manifest' && mine.some((d) => d.item.name === S.sel.name && d.item.kind === S.kind.kind)) openDetail(S.sel, 'manifest');
+  if (S.sel && S.tab === 'manifest' && mine.some((d) => d.item.name === S.sel.name && d.item.kind === S.sel.k.kind)) openDetail(S.sel, 'manifest', S.sel.k);
 }
 
 $('#toCrds').onclick = () => { closeDetail(); selectKind(crdKind()); };
@@ -327,18 +345,18 @@ $('#rowFilter').oninput = drawList;
 $('#wide').onchange = drawList;
 $('#warnOnly input').onchange = drawList;
 $('#reload').onclick = () => loadList();
-setInterval(() => { if ($('#auto').checked && !listBusy && !document.hidden && S.data) loadList(true); }, 5000);
+setInterval(() => { if ($('#auto').checked && !listBusy && !document.hidden && S.data && (S.kind !== INCIDENTS || Date.now() - loadedAt > (S.ns ? 29_000 : 59_000))) loadList(true); }, 5000);
 
 // ---------- detalhe ----------
 function closeDetail() {
   cleanup?.(); cleanup = null; detailSeq++;
   S.sel = null; $('#detail').hidden = true; $('#detail').replaceChildren(); $('#detail').classList.remove('max');
 }
-function openDetail(row, tab) {
+/** k: tipo do recurso, quando ele é aberto por uma tela que não é a lista dele. */
+function openDetail(row, tab, k = S.kind, opts = {}) {
   cleanup?.(); cleanup = null;
-  const k = S.kind;
   const base = { ctx: S.ctx.id, gv: k.gv, resource: k.resource, ns: k.namespaced ? row.ns || S.ns : '', name: row.name };
-  S.sel = { name: row.name, ns: row.ns };
+  S.sel = { name: row.name, ns: row.ns, k };
   const core = BUILTIN.test(k.gv);
   const tabs = [['manifest', 'Manifesto'], ['describe', 'Describe'], ['events', 'Eventos'],
     ...(core && HAS_LOGS.has(k.resource) ? [['logs', 'Logs']] : []), ...(core && HAS_PF.has(k.resource) ? [['pf', 'Port-forward']] : [])];
@@ -357,7 +375,7 @@ function openDetail(row, tab) {
     for (const b of tabBar.children) b.classList.toggle('on', b.dataset.t === t);
     pane.replaceChildren();
     const seq = ++detailSeq;
-    if (t === 'logs') { cleanup = logView(base, pane); return; }
+    if (t === 'logs') { cleanup = logView(base, pane, opts); return; }
     pane.append(h('div.empty', null, 'Carregando…'));
     PANES[t](base, pane, () => seq === detailSeq).catch((e) => { if (seq === detailSeq) pane.replaceChildren(h('div.error', null, e.message)); });
   };
@@ -424,7 +442,7 @@ function secretEyes(ref, keys) {
 
 const PANES = {
   async manifest(ref, pane, ok) {
-    const { ctx, kind } = S;
+    const { ctx, sel: { k: kind } } = S;
     const r = await api('manifest', ref);
     if (!ok()) return;
     const edit = h('button', { onclick: async () => {

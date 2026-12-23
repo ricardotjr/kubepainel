@@ -1,6 +1,6 @@
 # kubepainel
 
-Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo navegador. Usa os mesmos kubeconfigs do kubie e o `kubectl` já instalado. Não tem dependências npm.
+Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo navegador, e para investigar incidentes neles. Usa os mesmos kubeconfigs do kubie e o `kubectl` já instalado. Não tem dependências npm.
 
 ## Gerar os apps
 
@@ -121,6 +121,30 @@ Os tipos criados por CRD (do seu projeto ou de produtos como Kong e Calico) não
 
 O `?` ao lado de cada componente explica o que ele é e para que serve. Os textos ficam em `public/help.js`.
 
+## Incidentes
+
+**Incidentes**, no alto do menu, responde o que está quebrado no namespace selecionado, qual a causa provável e o que mudou antes. Com "Todos os namespaces", analisa o cluster inteiro. Só lê: nada é instalado nem alterado.
+
+**Problemas** vêm do mais grave ao mais leve: *Fora do ar* (ninguém atende), *Degradado* (parte falha) e *Atenção* (já voltou, ou é um risco). Cada um traz a evidência, o fim do log do container que caiu, o que mudou antes de começar e o próximo passo. O que ele reconhece:
+
+- container que cai: falta de memória, erro da aplicação, comando inexistente ou verificação de saúde que falha;
+- imagem que não baixa: tag inexistente, credencial ou registro fora de alcance;
+- pod sem nó, sem volume, sem rede, sem o ConfigMap ou Secret que usa, ou que não fica pronto;
+- deploy travado, cota esgotada e pod recusado por política;
+- Service sem pod pronto, com seletor errado ou porta inexistente;
+- Job e CronJob que falham, volume que não é criado, HPA sem métricas ou no máximo e nó com problema.
+
+**Linha do tempo** junta deploys (com a diferença entre as versões), mudanças em ConfigMaps e Secrets, quedas e eventos. "Só isto na linha do tempo" mostra apenas o componente do problema e a configuração que ele usa.
+
+Limites:
+
+- A causa é provável, não certa. Confira a evidência.
+- O cluster costuma guardar eventos por cerca de 1 hora e só o log da última queda. De cada ConfigMap ou Secret, conhece-se a criação e a última mudança.
+- Não avisa ninguém nem vigia o cluster: analisa enquanto a tela está aberta, a cada 30 segundos (ou a cada minuto, com todos os namespaces).
+- Variáveis e argumentos alterados aparecem só pelo nome. O trecho de log aparece como a aplicação o escreveu, então pode ter dado sensível.
+
+As regras ficam em `lib/diagnose.mjs`. Para incluir uma, escreva também um exemplo em `test/incidents.test.mjs`.
+
 ## Criar e editar
 
 O botão `+`, no canto da lista, cria um componente do tipo que está aberto. Para criar outro, abra-o no menu. O destino é o namespace selecionado no topo; com "Todos os namespaces", o painel pede para escolher um antes. O botão não aparece em Eventos nem em tipos que o cluster não permite criar.
@@ -173,6 +197,7 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 - Antes de aplicar uma alteração ou religar um port-forward, confere se o contexto ainda aponta para o mesmo cluster.
 - Um port-forward aberto atende qualquer programa deste computador, como no `kubectl port-forward`. Encerre o que não estiver usando.
 - Alterações em memória ficam só no processo do servidor, nunca em disco. Nos detalhes, valores de Secret aparecem ocultos.
+- A tela Incidentes lê só os metadados de ConfigMaps e Secrets; os valores nem saem do cluster.
 - Valores de Secret não chegam à tela até você clicar no 👁 da linha. O Describe de um Secret mostra só as chaves e o tamanho.
 - Aplicar em produção, ou em um cluster cujo nome não diz o ambiente, pede uma confirmação a mais.
 - Se o servidor for morto à força (`kill -9`), um `kubectl` de port-forward pode continuar aberto. Encerre-o pelo sistema.
@@ -216,6 +241,8 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/contexts.mjs` | leitura dos kubeconfigs e etiqueta de ambiente |
 | `lib/cluster.mjs` | acesso à API do cluster pelo `kubectl proxy` |
 | `lib/logs.mjs` | logs ao vivo por pod ou workload |
+| `lib/incidents.mjs`, `lib/events.mjs` | leitura do cluster para a tela Incidentes e formato dos eventos |
+| `lib/diagnose.mjs`, `lib/timeline.mjs` | regras do diagnóstico e linha do tempo |
 | `lib/forwards.mjs` | port-forwards |
 | `lib/write.mjs` | criação, edição e ocultação de Secrets |
 | `lib/pending.mjs` | alterações em memória: guardar, aplicar e reverter |
@@ -228,6 +255,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `public/editor.js` | janela de criação e edição |
 | `public/pending.js`, `public/diff.js` | nota de alterações, detalhes e comparação |
 | `public/yaml.js` | geração de YAML (usada também pelo servidor) |
+| `public/incidents.js` | tela Incidentes |
 | `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |
 | `public/ui.js`, `public/style.css` | peças de interface e estilo |
 | `macos/` | janela em Swift, ícone e build do `.app` |

@@ -76,9 +76,12 @@ const HELP = {
 
 const EVENTS = ['Avisos recentes do cluster sobre o que aconteceu com cada recurso.', 'Começar uma investigação: falhas de imagem, falta de recursos, reinícios e agendamento.'];
 
-/** { title, what, use } de um tipo; sem tipo, a ajuda de Eventos. */
+const INCIDENTS = ['Diagnóstico do namespace selecionado: o que está quebrado, a causa provável e o que mudou antes.', 'Começar por aqui quando algo parou de funcionar. Só lê o cluster, não altera nada.'];
+
+/** { title, what, use } de um tipo ou de uma tela; sem tipo, a ajuda de Eventos. */
 export function helpFor(k) {
-  if (!k) return { title: 'Eventos', what: EVENTS[0], use: EVENTS[1] };
+  if (k === 'incidents!') return { title: 'Incidentes', what: INCIDENTS[0], use: INCIDENTS[1] };
+  if (!k || k === 'events!') return { title: 'Eventos', what: EVENTS[0], use: EVENTS[1] };
   if (isCustom(k)) return { title: k.kind, what: `Tipo criado por CRD, da API ${apiGroup(k)}.`, use: 'Depende do projeto ou produto que o instalou. A descrição dos campos fica no manifesto da CRD.' };
   const [what, use] = HELP[k.kind] ?? [`Tipo nativo do Kubernetes, da API ${k.gv}.`, 'Consulte a documentação oficial do Kubernetes.'];
   return { title: k.kind, what, use };
