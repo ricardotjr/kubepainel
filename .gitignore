@@ -1,0 +1,29 @@
+# Gerados pelo build
+dist/
+.cache/
+*.app/
+*.deb
+
+# Node
+node_modules/
+*.log
+
+# Credenciais: nunca versionar
+.env
+.env.*
+!.env.example
+.kube/
+kubeconfig
+*.kubeconfig
+*kubeconfig*.yaml
+*kubeconfig*.yml
+*.pem
+*.key
+*.crt
+
+# Sistema e editores
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
