@@ -1,7 +1,8 @@
-// Gera dist/Kubepainel-<versão>-windows-x64.zip. Precisa do .NET SDK; o runner do GitHub já traz.
+// Gera dist/Kubepainel-<versão>-windows-x64.zip. Roda no Windows ou no macOS.
+// Usa o .NET SDK instalado; no macOS, se não houver, baixa o oficial para .cache, sem instalar nada no sistema.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,6 +14,36 @@ const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 const TAR = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
 if (process.platform === 'linux') { console.error('Gere o app do Windows no Windows ou no macOS.'); process.exit(1); }
 
+const CACHE = join(ROOT, '.cache');
+const SDK = '10.0.405';
+const SDK_SHA = { // sha512 de https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
+  arm64: '4930fde3d05c805ea811953d18fdad639dc5b06d865a24a5cbfa19552ec136b5cd30795d73c9cac5df4ec7e3f8c9236df154d2edb3ee3adbee0156f674cf4543',
+  x64: '7bfabbb3225bf94932bbc22e2bd736b4198c4411845de25e0f20c890acc018d3748932e243110a378d328e4fef46869e484d74078b180fbf596f5ded22db77e5',
+};
+/** { cmd, env } do dotnet a usar. */
+async function dotnet() {
+  const env = { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1' };
+  try { execFileSync('dotnet', ['--version'], { stdio: 'ignore' }); return { cmd: 'dotnet', env }; } catch {}
+  const sha = process.platform === 'darwin' && SDK_SHA[process.arch];
+  if (!sha) throw new Error('Instale o .NET SDK 10: https://dotnet.microsoft.com/download');
+  const dir = join(CACHE, `dotnet-${SDK}`), cmd = join(dir, 'dotnet');
+  if (!existsSync(cmd)) {
+    const name = `dotnet-sdk-${SDK}-osx-${process.arch}.tar.gz`, tmpDir = `${dir}.part`, file = join(CACHE, name);
+    console.log(`Baixando ${name} da Microsoft (cerca de 230 MB)…`);
+    const r = await fetch(`https://builds.dotnet.microsoft.com/dotnet/Sdk/${SDK}/${name}`);
+    if (!r.ok) throw new Error(`A Microsoft respondeu ${r.status}`);
+    const data = Buffer.from(await r.arrayBuffer());
+    if (createHash('sha512').update(data).digest('hex') !== sha) throw new Error(`Checksum não confere: ${name}. Tente de novo.`);
+    rmSync(tmpDir, { recursive: true, force: true });
+    mkdirSync(tmpDir, { recursive: true });
+    writeFileSync(file, data);
+    execFileSync(TAR, ['-xzf', file, '-C', tmpDir]);
+    rmSync(file);
+    renameSync(tmpDir, dir); // só passa a valer depois de extrair tudo
+  }
+  return { cmd, env: { ...env, DOTNET_CLI_HOME: join(CACHE, 'dotnet-home'), NUGET_PACKAGES: join(CACHE, 'nuget'), DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false' } };
+}
+
 const zip = join(ROOT, '.cache', `${base}.zip`);
 if (!existsSync(zip)) {
   console.log(`Baixando ${base}.zip de nodejs.org…`);
@@ -23,13 +54,14 @@ if (!existsSync(zip)) {
 }
 if (createHash('sha256').update(readFileSync(zip)).digest('hex') !== SHA) throw new Error(`Checksum não confere: ${zip}. Apague o arquivo e tente de novo.`);
 
+const net = await dotnet();
 const tmp = mkdtempSync(join(tmpdir(), 'kubepainel-win-'));
 try {
   const app = join(tmp, 'Kubepainel'), out = join(tmp, 'out');
   mkdirSync(join(app, 'server'), { recursive: true });
   // Cópia do projeto em pasta temporária: o dotnet cria bin/ e obj/ ao lado do .csproj.
   cpSync(join(ROOT, 'windows'), join(tmp, 'src'), { recursive: true, filter: (p) => !/[\\/](bin|obj)$/.test(p) });
-  execFileSync('dotnet', ['build', join(tmp, 'src', 'Kubepainel.csproj'), '-c', 'Release', '-o', out, `-p:Version=${version}`, '--nologo'], { stdio: 'inherit' });
+  execFileSync(net.cmd, ['build', join(tmp, 'src', 'Kubepainel.csproj'), '-c', 'Release', '-o', out, `-p:Version=${version}`, '--nologo'], { stdio: 'inherit', env: net.env });
   for (const f of readdirSync(out)) if (/\.(exe|dll|config)$/i.test(f)) cpSync(join(out, f), join(app, f));
   if (!existsSync(join(app, 'WebView2Loader.dll'))) cpSync(join(out, 'runtimes', 'win-x64', 'native', 'WebView2Loader.dll'), join(app, 'WebView2Loader.dll'));
   execFileSync(TAR, ['-xf', zip, '-C', tmp, `${base}/node.exe`, `${base}/LICENSE`]);

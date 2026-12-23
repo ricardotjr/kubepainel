@@ -20,7 +20,13 @@ O Node vai embutido em todos; o `kubectl` precisa estar instalado na máquina. D
 
 O build do Mac precisa das ferramentas de linha de comando do Xcode. O do Ubuntu roda no Mac ou no Linux e baixa o Node oficial na primeira vez, conferindo o checksum. Para máquinas ARM: `npm run build:linux:arm64`.
 
-O do Windows precisa do [.NET SDK](https://dotnet.microsoft.com/download) 10 e roda no Windows ou no macOS.
+| Para gerar | Rode em |
+| --- | --- |
+| macOS | Mac, ou GitHub Actions (não precisa ter um Mac) |
+| Ubuntu | Mac ou Linux |
+| Windows | Mac ou Windows |
+
+O build do Windows usa o [.NET SDK](https://dotnet.microsoft.com/download) 10. No Mac, se ele não estiver instalado, o script baixa o oficial para `.cache/` (cerca de 230 MB) e confere o checksum; nada é instalado no sistema. O build do macOS gera para o chip do Mac em que roda; o do GitHub gera para Apple e Intel.
 
 ### Pelo GitHub Actions
 
