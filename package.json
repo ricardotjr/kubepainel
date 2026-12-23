@@ -9,6 +9,9 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test test/*.test.mjs",
-    "build:mac": "macos/build.sh"
+    "build": "npm run build:mac && npm run build:linux",
+    "build:mac": "macos/build.sh",
+    "build:linux": "node linux/build.mjs amd64",
+    "build:linux:arm64": "node linux/build.mjs arm64"
   }
 }
