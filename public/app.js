@@ -1,20 +1,13 @@
 import { $, age, api, copy, h, picker, post, store, toast } from './ui.js';
+import { findKind, groupKinds, keyOf } from './groups.js';
 import { logView } from './logview.js';
 
-const GROUPS = [
-  ['Workloads', ['pods', 'deployments.apps', 'statefulsets.apps', 'daemonsets.apps', 'replicasets.apps', 'jobs.batch', 'cronjobs.batch', 'horizontalpodautoscalers.autoscaling']],
-  ['Rede', ['services', 'ingresses.networking.k8s.io', 'endpointslices.discovery.k8s.io', 'networkpolicies.networking.k8s.io', 'gateways.gateway.networking.k8s.io', 'httproutes.gateway.networking.k8s.io']],
-  ['Configuração', ['configmaps', 'secrets', 'serviceaccounts', 'resourcequotas']],
-  ['Armazenamento', ['persistentvolumeclaims', 'persistentvolumes', 'storageclasses.storage.k8s.io']],
-  ['Cluster', ['nodes', 'namespaces']],
-];
 const HAS_LOGS = new Set(['pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'replicationcontrollers', 'jobs', 'cronjobs', 'services']);
 const HAS_PF = new Set(['pods', 'services', 'deployments', 'statefulsets', 'replicasets', 'daemonsets']);
 const BUILTIN = /^(v1|apps\/.*|batch\/.*)$/;
 const EVENTS = 'events!';
 
 const S = { contexts: [], ctx: null, ns: '', namespaces: [], kinds: [], kind: null, data: null, sort: null, sel: null, tab: 'manifest' };
-const keyOf = (k) => (k.gv.includes('/') ? `${k.resource}.${k.gv.split('/')[0]}` : k.resource);
 const short = (n) => n.replace(/^kube-user@/, '');
 const envName = { prod: 'produção', pre: 'pré-produção', dev: 'dev' };
 let listSeq = 0, listBusy = false, cleanup = null, detailSeq = 0;
@@ -98,36 +91,30 @@ $('#nsBtn').onclick = (e) => {
 };
 
 // ---------- tipos ----------
+const searchText = (g, { kind: k }) => `${k.kind} ${k.resource} ${k.short} ${k.gv} ${g.title}`;
+
 /** Grupo recolhível que lembra a escolha; sem escolha, vale o padrão. */
-function group(title, openByDefault, kids, cls = 'group') {
-  const el = h(`details.${cls}`, { open: store.get('groups', {})[title] ?? openByDefault },
+function group(title, openByDefault, kids) {
+  const el = h('details.group', { open: store.get('groups', {})[title] ?? openByDefault },
     h('summary', { onclick: () => store.set('groups', { ...store.get('groups', {}), [title]: !el.open }) }, title), kids);
   return el;
 }
 function drawKinds() {
   $('#kindBtn b').textContent = S.kind === EVENTS ? 'Eventos' : S.kind?.kind ?? '—';
-  const f = $('#kindFilter').value.toLowerCase();
-  const by = new Map(S.kinds.map((k) => [keyOf(k), k]));
-  const btn = (k, label) => h(`button${S.kind === k ? '.on' : ''}`, { title: k === EVENTS ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label);
+  const words = $('#kindFilter').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const match = (text) => words.every((w) => text.toLowerCase().includes(w));
+  const btn = (k, label, hint) => h(`button${S.kind === k ? '.on' : ''}`, { title: k === EVENTS ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label, hint && h('small', null, hint));
   const out = [];
-  if (f) {
-    const m = S.kinds.filter((k) => `${k.kind} ${k.resource} ${k.short} ${k.gv}`.toLowerCase().includes(f));
-    if ('eventos events'.includes(f)) out.push(btn(EVENTS, 'Eventos'));
-    out.push(...m.map((k) => btn(k, k.kind)));
-    if (!out.length) out.push(h('div.empty', null, 'Nenhum tipo encontrado'));
-  } else {
-    out.push(btn(EVENTS, 'Eventos'));
-    for (const [title, keys] of GROUPS) {
-      const ks = keys.map((k) => by.get(k)).filter(Boolean);
-      ks.forEach((k) => by.delete(keyOf(k)));
-      if (ks.length) out.push(group(title, true, ks.map((k) => btn(k, k.kind))));
-    }
-    const rest = new Map();
-    for (const k of by.values()) { const g = k.gv.includes('/') ? k.gv.split('/')[0] : 'core'; rest.set(g, [...(rest.get(g) ?? []), k]); }
-    const others = [];
-    for (const [g, ks] of [...rest].sort()) others.push(group(g, ks.includes(S.kind), ks.map((k) => btn(k, k.kind)), 'sub'));
-    if (others.length) out.push(group('Outros', true, others));
+  if (match('eventos events')) out.push(btn(EVENTS, 'Eventos'));
+  for (const g of groupKinds(S.kinds)) {
+    const items = g.items.filter((i) => match(searchText(g, i)));
+    if (!items.length) continue;
+    const buttons = items.map((i) => btn(i.kind, i.label, i.hint));
+    out.push(words.length // buscando: tudo aberto, sem mexer na escolha salva
+      ? h('details.group', { open: true }, h('summary', null, g.title), buttons)
+      : group(g.title, g.open || items.some((i) => i.kind === S.kind), buttons));
   }
+  if (!out.length) out.push(h('div.empty', null, 'Nenhum tipo encontrado'));
   $('#kinds').replaceChildren(...out);
 }
 $('#kindFilter').oninput = drawKinds;
@@ -145,12 +132,10 @@ $('#sideBtn').onclick = () => setSide($('#side').hidden);
 setSide(store.get('side', true));
 $('#kindBtn').onclick = (e) => picker(e.currentTarget, {
   placeholder: 'Buscar tipo…',
-  items: () => {
-    if (!S.kinds.length) return [];
-    const main = GROUPS.flatMap(([, keys]) => keys), rank = (k) => { const i = main.indexOf(keyOf(k)); return i < 0 ? main.length : i; };
-    return [{ value: EVENTS, label: 'Eventos', search: 'eventos events' },
-      ...[...S.kinds].sort((a, b) => rank(a) - rank(b)).map((k) => ({ value: k, label: k.kind, search: `${k.kind} ${k.resource} ${k.short} ${k.gv}`, extra: () => h('span.dim', null, k.gv.includes('/') ? k.gv.split('/')[0] : '') }))];
-  },
+  items: () => (S.kinds.length ? [{ value: EVENTS, label: 'Eventos', search: 'eventos events' },
+    ...groupKinds(S.kinds).flatMap((g) => g.items.map((i) => ({
+      value: i.kind, label: i.label, search: searchText(g, i), extra: () => h('span.dim', null, i.hint ? `${g.title} · ${i.hint}` : g.title),
+    })))] : []),
   onPick: (k) => { closeDetail(); selectKind(k); },
 });
 
@@ -236,7 +221,7 @@ function drawEvents() {
   paint(eventTable(evs, !S.ns, true));
 }
 function jump(e) {
-  const k = S.kinds.find((x) => x.kind === e.kind && BUILTIN.test(x.gv)) ?? S.kinds.find((x) => x.kind === e.kind);
+  const k = findKind(S.kinds, e);
   if (!k) return toast(`Tipo ${e.kind} não encontrado`);
   selectKind(k); openDetail({ name: e.name, ns: k.namespaced ? e.ns : '' }, 'events');
 }

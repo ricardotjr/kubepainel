@@ -59,6 +59,8 @@ No seletor de namespace, a estrela `☆` define o padrão daquele contexto. Essa
 
 O botão `☰` (ou `Cmd+B` no Mac, `Ctrl+B` no Ubuntu) recolhe o menu inteiro; nesse modo, o tipo de recurso é escolhido no topo. Cada grupo também recolhe ao clicar no título. As escolhas ficam salvas.
 
+Os tipos do Kubernetes ficam em Workloads, Rede, Configuração, Armazenamento, Cluster, Permissões (RBAC) e Sistema. Cada produto instalado por CRD tem o seu grupo, como Kong, Calico ou RabbitMQ. Um produto que o painel ainda não conhece aparece com o nome do grupo de API; para dar um nome a ele, inclua uma linha em `PRODUCTS`, em `public/groups.js`.
+
 ## Filtro de logs
 
 Os termos se somam. Campos são lidos de logs em JSON ou `chave=valor`.
@@ -122,6 +124,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/forwards.mjs` | port-forwards |
 | `lib/kubectl.mjs`, `lib/yaml.mjs` | execução do kubectl e geração de YAML |
 | `public/app.js` | telas de contexto, lista e detalhe |
+| `public/groups.js` | grupos do menu lateral |
 | `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |
 | `public/ui.js`, `public/style.css` | peças de interface e estilo |
 | `macos/` | janela em Swift, ícone e build do `.app` |
