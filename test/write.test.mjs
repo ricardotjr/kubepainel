@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LAST, MASK, decode, mask, unmask } from '../lib/write.mjs';
+import { LAST, MASK, decode, mask, toObject, unmask } from '../lib/write.mjs';
 import { formFor, manifest } from '../public/forms.js';
 
 const live = () => ({ metadata: { annotations: { [LAST]: 'orig' } }, data: { a: 'YQ==', b: 'Yg==' } });
@@ -37,4 +37,8 @@ test('formulários geram o manifesto', () => {
   const role = manifest({ kind: 'KongPlugin', gv: 'configuration.konghq.com/v1', namespaced: true }, { name: 'p', ns: 'x', body: { plugin: 'cors' }, values: { labels: [{ k: 'a', v: 'b' }], annotations: [{ k: 'x.io/y', v: 'true' }, { k: ' ', v: '' }] } });
   assert.deepEqual(role, { apiVersion: 'configuration.konghq.com/v1', kind: 'KongPlugin', metadata: { name: 'p', namespace: 'x', labels: { a: 'b' }, annotations: { 'x.io/y': 'true' } }, plugin: 'cors' });
   assert.equal(formFor({ kind: 'Service', gv: 'serving.knative.dev/v1' }), null);
+});
+test('YAML vira objeto sem cluster nem kubeconfig', async () => {
+  assert.deepEqual(await toObject('apiVersion: x.io/v1\nkind: Foo\nmetadata: {name: a}\nspec: {b: 1}\n'), { apiVersion: 'x.io/v1', kind: 'Foo', metadata: { name: 'a' }, spec: { b: 1 } });
+  await assert.rejects(toObject('a: ['), /YAML inválido/);
 });
