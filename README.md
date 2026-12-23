@@ -145,6 +145,34 @@ Limites:
 
 As regras ficam em `lib/diagnose.mjs`. Para incluir uma, escreva também um exemplo em `test/incidents.test.mjs`.
 
+### Análise com IA (opcional)
+
+Um ou mais agentes de IA podem opinar sobre um incidente. Sem nenhum agente ativo, a tela Incidentes fica igual e nada é enviado.
+
+**Cadastrar:** clique em **Agentes de IA**, no alto da tela, e em **Adicionar agente**. Escolha o provedor, informe a chave da API e o modelo (**Buscar modelos** lista os que a sua chave alcança) e use **Testar**.
+
+| Grupo | Provedores |
+| --- | --- |
+| Mais usados | Claude (Anthropic), OpenAI (ChatGPT), Google Gemini |
+| Da empresa | Azure OpenAI, LiteLLM, qualquer API compatível com a da OpenAI |
+| Outros serviços | OpenRouter, Mistral, Groq, DeepSeek, xAI (Grok) |
+| Neste computador | Ollama, LM Studio |
+
+A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pro não servem.
+
+**Analisar:** use **Analisar com IA** em um problema, ou **Analisar tudo com IA** no alto da lista. Marque quem vai responder, confira o texto e envie. As respostas aparecem lado a lado e, com duas ou mais, um dos agentes pode compará-las. Elas somem ao recarregar a página.
+
+O que sai do computador:
+
+- Só o texto mostrado na janela, que você pode editar: o problema, a evidência, o fim do log, a linha do tempo e os outros problemas. O nome do cluster não vai; nomes de namespaces, pods e serviços vão.
+- Senhas, tokens, e-mails, CPF, CNPJ, cartões e IPs são trocados por marcas como `[oculto]`. A busca é automática e pode falhar: leia antes de enviar.
+- Em produção, ou em um cluster cujo nome não diz o ambiente, é preciso confirmar o envio para fora.
+- Para OpenAI, Azure e Gemini, o pedido vai com a opção de não guardar a conversa. O que cada provedor retém além disso depende do contrato da sua conta.
+- O Claude Opus 5.6, sugerido para a Anthropic, exige retenção de 30 dias. Se a sua conta usa retenção zero, troque o modelo por `claude-opus-5-5`.
+- Quando um modelo novo da Anthropic se recusa a responder, a própria API tenta outro modelo dela. O nome de quem respondeu aparece na resposta.
+
+A IA não altera nada no cluster: ela só sugere comandos, e quem executa é você.
+
 ## Criar e editar
 
 O botão `+`, no canto da lista, cria um componente do tipo que está aberto. Para criar outro, abra-o no menu. O destino é o namespace selecionado no topo; com "Todos os namespaces", o painel pede para escolher um antes. O botão não aparece em Eventos nem em tipos que o cluster não permite criar.
@@ -198,6 +226,8 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 - Um port-forward aberto atende qualquer programa deste computador, como no `kubectl port-forward`. Encerre o que não estiver usando.
 - Alterações em memória ficam só no processo do servidor, nunca em disco. Nos detalhes, valores de Secret aparecem ocultos.
 - A tela Incidentes lê só os metadados de ConfigMaps e Secrets; os valores nem saem do cluster.
+- Chaves de IA ficam em um arquivo que só o seu usuário lê (`~/.config/kubepainel/agentes.json`; no Windows, `%APPDATA%\Kubepainel\agentes.json`), sem criptografia. Elas não voltam para a tela, não aparecem em mensagens de erro e só vão para o endereço cadastrado; se ele mudar, a chave é pedida de novo. Para não gravar a chave, use uma variável de ambiente.
+- As respostas da IA são mostradas como texto puro: nada nelas vira HTML, link ou comando.
 - Valores de Secret não chegam à tela até você clicar no 👁 da linha. O Describe de um Secret mostra só as chaves e o tamanho.
 - Aplicar em produção, ou em um cluster cujo nome não diz o ambiente, pede uma confirmação a mais.
 - Se o servidor for morto à força (`kill -9`), um `kubectl` de port-forward pode continuar aberto. Encerre-o pelo sistema.
@@ -208,6 +238,7 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 | --- | --- |
 | `PORT` | porta do painel (padrão 7070) |
 | `KUBEPAINEL_PATHS` | outros caminhos de kubeconfig, separados por `:` (no Windows, `;`); aceita `*` |
+| `KUBEPAINEL_CONFIG` | pasta do cadastro dos agentes de IA (padrão `~/.config/kubepainel`) |
 
 ## Desenvolvimento
 
@@ -243,6 +274,8 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/logs.mjs` | logs ao vivo por pod ou workload |
 | `lib/incidents.mjs`, `lib/events.mjs` | leitura do cluster para a tela Incidentes e formato dos eventos |
 | `lib/diagnose.mjs`, `lib/timeline.mjs` | regras do diagnóstico e linha do tempo |
+| `lib/ai.mjs`, `lib/prompts.mjs` | provedores de IA, formato de cada API e instruções dadas aos agentes |
+| `lib/agents.mjs` | cadastro dos agentes e guarda das chaves |
 | `lib/forwards.mjs` | port-forwards |
 | `lib/write.mjs` | criação, edição e ocultação de Secrets |
 | `lib/pending.mjs` | alterações em memória: guardar, aplicar e reverter |
@@ -256,6 +289,8 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `public/pending.js`, `public/diff.js` | nota de alterações, detalhes e comparação |
 | `public/yaml.js` | geração de YAML (usada também pelo servidor) |
 | `public/incidents.js` | tela Incidentes |
+| `public/ai.js`, `public/markdown.js` | cadastro dos agentes, envio e respostas |
+| `public/brief.js` | texto enviado à IA e ocultação de dados sensíveis |
 | `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |
 | `public/ui.js`, `public/style.css` | peças de interface e estilo |
 | `macos/` | janela em Swift, ícone e build do `.app` |

@@ -3,6 +3,7 @@ import { CRD, apiGroup, customKinds, findKind, isCustom, keyOf, nativeGroups } f
 import { helpFor } from './help.js';
 import { openCreate, openEdit, openPending } from './editor.js';
 import { incidentView, resetIncidents } from './incidents.js';
+import { aiReady, answers, openAgents, openAsk, setupAi } from './ai.js';
 import { logView } from './logview.js';
 import { draw as drawPending, pendingFor, refreshPending, setupPending } from './pending.js';
 
@@ -282,9 +283,11 @@ function drawEvents() {
   paint(eventTable(evs, !S.ns, true));
 }
 function drawIncidents() {
+  const { ctx, ns } = S;
   $('#count').textContent = String(S.data.problems.length);
   paint(incidentView({
     data: S.data, words: $('#rowFilter').value.toLowerCase().split(/\s+/).filter(Boolean), showNs: !S.ns, where: S.ns ? `em ${S.ns}` : 'no cluster', redraw: drawList,
+    ai: { ready: aiReady(), ask: (p) => openAsk({ ctx, ns, now: () => ({ data: S.data, problem: p && (S.data.problems.find((x) => x.id === p.id) ?? p) }), redraw: () => { if (S.kind === INCIDENTS) drawList(); } }), answers: (p) => answers(ctx, ns, p) },
     canOpen: (r) => !!findKind(S.kinds, r),
     openRef: (r, tab = r.kind === 'Pod' ? 'events' : 'manifest', opts) => { const k = findKind(S.kinds, r); openDetail({ name: r.name, ns: k.namespaced ? r.ns : '' }, tab, k, opts); },
   }));
@@ -503,6 +506,7 @@ async function loadForwards() {
     h('button', { onclick: () => post('forwards/stop', { id: f.id }).then(loadForwards, (e) => toast(e.message)) }, 'Encerrar')))
     : [h('div.empty', null, 'Nenhum aberto. Selecione um pod, service ou deployment e use a aba Port-forward.')]));
 }
+$('#aiBtn').onclick = () => openAgents();
 $('#pfBtn').onclick = () => { const p = $('#pfPanel'); p.hidden = !p.hidden; if (!p.hidden) loadForwards().catch((e) => toast(e.message)); };
 document.addEventListener('mousedown', (e) => { if (!$('#pfPanel').contains(e.target) && !$('#pfBtn').contains(e.target)) $('#pfPanel').hidden = true; });
 setInterval(() => { if (!document.hidden && (Number($('#pfCount').textContent) || !$('#pfPanel').hidden)) loadForwards().catch(() => {}); }, 5000);
@@ -523,6 +527,7 @@ try {
   await loadContexts();
   setupPending({ current: () => S.ctx?.id, envTag, short, onApplied: applied, onKept: kept });
   loadForwards().catch(() => {});
+  setupAi(() => { if (S.kind === INCIDENTS) drawList(); }).catch((e) => toast(e.message));
   const ctx = S.contexts.find((c) => c.id === want.ctx);
   if (ctx) await selectContext(ctx, want);
   else {

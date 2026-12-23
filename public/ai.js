@@ -1,0 +1,210 @@
+// Agentes de IA: cadastro, envio de um incidente para um ou mais deles e as respostas lado a lado. Tudo opcional.
+import { $, api, copy, h, post, store, toast } from './ui.js';
+import { brief, redact } from './brief.js';
+import { blocks, inline } from './markdown.js';
+
+let agents = [], providers = {}, file = '', changed = () => {};
+const runs = new Map(); // análises feitas nesta página: chave → elemento já desenhado
+
+/** onChange(): chamado quando a lista de agentes muda. */
+export async function setupAi(onChange) { changed = onChange; await refresh(); changed(); }
+async function refresh() { ({ agents, providers, file } = await api('ai')); }
+export const aiReady = () => agents.some((a) => a.on);
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+/** Janela comum às telas daqui. back(): o que o Esc e o ✕ fazem; sem ele, fecham. */
+function frame(title, over, body, foot, back) {
+  const dlg = $('#dlg'), leave = back ?? (() => dlg.close());
+  dlg.replaceChildren(h('div.dhead', null, h('div', null, h('span.dim', null, over), h('h2', null, title)), h('span.grow'), h('button', { type: 'button', ariaLabel: back ? 'Voltar' : 'Fechar', onclick: leave }, back ? '← Voltar' : '✕')), h('div.dbody', null, body), ...foot);
+  dlg.oninput = null; dlg.oncancel = (e) => e.preventDefault();
+  dlg.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) leave(); } };
+  dlg.onclose = () => { if (!dlg.open) dlg.replaceChildren(); }; // não deixa chaves na página
+  if (!dlg.open) dlg.showModal();
+  return dlg;
+}
+function status() {
+  const el = h('div', { role: 'status' });
+  return { el, say: (text = '', cls = 'error') => { el.className = text ? cls : ''; el.textContent = text; } };
+}
+
+// ---------- cadastro ----------
+export async function openAgents(note) {
+  try { await refresh(); } catch (e) { toast(e.message); return; }
+  const { el: msg, say } = status();
+  const row = (a) => {
+    const act = async (path, body, done) => { try { const r = await post(path, { id: a.id, ...body }); await refresh(); changed(); done?.(r); return true; } catch (e) { say(e.message); return false; } };
+    const test = h('button', { type: 'button', onclick: async () => {
+      test.disabled = true; test.textContent = 'Testando…'; say();
+      try { say(worked(a.name, await post('ai/test', a)), 'note okc'); } catch (e) { say(`${a.name}: ${e.message}`); }
+      test.disabled = false; test.textContent = 'Testar';
+    } }, 'Testar');
+    let sure = false;
+    const drop = h('button', { type: 'button', onclick: () => { if (!sure) { sure = true; drop.textContent = 'Confirmar: remover'; return; } act('ai/remove', {}, () => openAgents()); }, onblur: () => { sure = false; drop.textContent = 'Remover'; } }, 'Remover');
+    return h('div.agent', null, h('div', null, h('b', null, a.name), h('div.dim', null, [providers[a.provider].label, a.model].join(' · ')),
+      h('div', { className: a.missing ? 'warnc' : 'dim' }, a.missing ? `A variável ${a.env} não existe onde o kubepainel foi aberto` : `${a.local ? 'Neste computador' : a.host} · ${a.env ? `chave na variável ${a.env}` : a.saved ? 'chave salva' : 'sem chave'}`)),
+    h('label', { title: 'Só os ativos aparecem na análise' }, h('input', { type: 'checkbox', checked: a.on, onchange: async (e) => { const box = e.target, on = box.checked; if (!await act('ai/toggle', { on })) box.checked = !on; } }), 'Ativo'), test, h('button', { type: 'button', onclick: () => form(a) }, 'Editar'), drop);
+  };
+  frame('Agentes de IA', 'Opcional, para a tela Incidentes', [
+    h('p.note', null, 'Cadastre um ou mais agentes para ajudar a achar a causa de um incidente. Sem nenhum ativo, o kubepainel funciona igual e nada muda na tela Incidentes.\nNada é enviado sozinho: você vê o texto, escolhe os agentes e manda.'),
+    ...(agents.length ? agents.map(row) : [h('div.empty', null, 'Nenhum agente cadastrado.')])],
+  [msg, h('div.dfoot', null, h('span.dim', null, agents.length > 0 && `Guardado em ${file}`), h('span.grow'), h('button.primary', { type: 'button', onclick: () => form() }, 'Adicionar agente'))]);
+  if (note) say(note, 'note okc');
+}
+const worked = (name, r) => `${name} respondeu em ${(r.ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`;
+
+const GROUPS = [['Mais usados', ['anthropic', 'openai', 'gemini']], ['Da empresa', ['azure', 'litellm', 'other']], ['Outros serviços', ['openrouter', 'mistral', 'groq', 'deepseek', 'xai']], ['Neste computador', ['ollama', 'lmstudio']]];
+let uid = 0;
+function form(a) {
+  const { el: msg, say } = status(), id = `ai${++uid}`, field = (label, el, ...more) => { el.id ||= `${id}-${label}`; return h('div.f', null, h('label.field', { htmlFor: el.id }, label), el, ...more); };
+  const text = (props) => h('input', { type: 'text', autocomplete: 'off', spellcheck: false, autocapitalize: 'off', ...props });
+  const provider = h('select', null, GROUPS.map(([label, l]) => h('optgroup', { label }, l.map((v) => h('option', { value: v, selected: v === (a?.provider ?? 'anthropic') }, providers[v].label)))));
+  const name = text({ value: a?.name ?? '', maxLength: 60 }), url = text({ value: a?.url ?? '', inputMode: 'url' }), model = text({ value: a?.model ?? '' });
+  const key = h('input', { type: 'password', autocomplete: 'off', placeholder: a?.saved ? 'Salva. Deixe em branco para manter' : 'Cole a chave aqui' }), env = text({ value: a?.env ?? '' });
+  const from = h('select', { ariaLabel: 'De onde vem a chave' }, h('option', { value: 'key' }, 'Colar a chave'), h('option', { value: 'env', selected: !!a?.env }, 'Ler de uma variável de ambiente'));
+  const tip = h('small.dim'), link = h('a', { target: '_blank', rel: 'noreferrer' }), keyHint = h('small.dim'), found = h('div.models', { hidden: true }), listing = h('button', { type: 'button' }, 'Buscar modelos');
+  let known = [];
+
+  const draft = () => ({ id: a?.id, on: a?.on, provider: provider.value, name: name.value, url: url.value, model: model.value, ...(from.value === 'env' ? { env: env.value.trim() || providers[provider.value].env } : { key: key.value }) });
+  const showKey = () => {
+    const byEnv = from.value === 'env', p = providers[provider.value];
+    key.hidden = byEnv; env.hidden = !byEnv; env.placeholder = p.env ?? 'MINHA_CHAVE';
+    keyHint.textContent = byEnv ? 'O kubepainel lê a variável do terminal em que foi aberto. Os apps, abertos pelo ícone, em geral não enxergam essas variáveis.'
+      : `${p.noKey ? 'Normalmente não precisa. ' : ''}Fica em um arquivo que só o seu usuário lê, e só vai para o endereço acima.`;
+  };
+  const showModels = () => {
+    const words = model.value.toLowerCase().split(/\s+/).filter(Boolean), hit = known.filter((m) => words.every((w) => m.toLowerCase().includes(w))), shown = hit.length && !known.includes(model.value) ? hit : known;
+    found.hidden = !known.length;
+    found.replaceChildren(...shown.map((m) => h(`button${m === model.value ? '.on' : ''}`, { type: 'button', onclick: () => { model.value = m; showModels(); } }, m)));
+  };
+  const pick = (first) => {
+    const p = providers[provider.value];
+    if (!first) { url.value = p.url ?? ''; model.value = p.model ?? ''; known = []; showModels(); say(); }
+    url.placeholder = p.example ?? p.url ?? ''; name.placeholder = p.short; tip.textContent = p.tip ?? ''; tip.hidden = !p.tip; listing.hidden = !!p.noList;
+    link.hidden = !p.keys; link.href = p.keys ?? '#'; link.textContent = 'Criar uma chave neste provedor';
+    showKey();
+  };
+  provider.onchange = () => pick(); from.onchange = showKey; model.oninput = showModels;
+  const during = (b, label, run) => async () => {
+    const was = b.textContent;
+    b.disabled = true; b.textContent = label; say();
+    try { await run(); } catch (e) { say(e.message); }
+    b.disabled = false; b.textContent = was;
+  };
+  listing.onclick = during(listing, 'Buscando…', async () => {
+    known = await post('ai/models', draft()); showModels();
+    if (!known.length) say('O provedor não informou nenhum modelo de texto. Digite o nome do modelo.', 'note');
+  });
+  const test = h('button', { type: 'button' }, 'Testar'), save = h('button.primary', { type: 'submit' }, 'Salvar');
+  const needModel = () => { if (!model.value.trim()) { model.focus(); throw new Error('Escolha o modelo.'); } };
+  test.onclick = during(test, 'Testando…', async () => { needModel(); say(worked(name.value.trim() || providers[provider.value].short, await post('ai/test', draft())), 'note okc'); });
+  const body = h('form.create', { id, onsubmit: (e) => { e.preventDefault(); keep(); } }, h('div.fields2', null,
+    field('Provedor', provider, tip), field('Nome na tela', name, h('small.dim', null, 'Para reconhecer a resposta de cada um.')),
+    h('div.f.wide', null, h('label.field', { htmlFor: `${id}-url` }, 'Endereço da API'), Object.assign(url, { id: `${id}-url` })),
+    h('div.f.wide', null, h('label.field', { htmlFor: `${id}-key` }, 'Chave da API'), h('div.rowx', null, from, Object.assign(key, { id: `${id}-key` }), env), keyHint, link),
+    h('div.f.wide', null, h('label.field', { htmlFor: `${id}-model` }, 'Modelo'), h('div.rowx', null, Object.assign(model, { id: `${id}-model` }), listing), found)));
+  env.ariaLabel = 'Nome da variável de ambiente';
+  const keep = during(save, 'Salvando…', async () => {
+    needModel();
+    const saved = await post('ai/save', draft());
+    await refresh(); changed(); await openAgents(`${saved.name} salvo. Use Testar para conferir se ele responde.`);
+  });
+  save.setAttribute('form', id);
+  frame(a ? `Editar ${a.name}` : 'Novo agente', 'Agentes de IA', body, [msg, h('div.dfoot', null, h('span.dim', null, 'Testar envia só uma palavra.'), h('span.grow'), test, save)], () => openAgents());
+  pick(!!a);
+  if (!a) pick();
+  provider.focus();
+}
+
+// ---------- análise ----------
+const keyOf = (ctx, ns, p) => `${ctx.id}|${p ? p.id : `*${ns}`}`;
+/** Elemento com as respostas de um problema (ou da tela inteira, sem `p`), se já houve análise. */
+export const answers = (ctx, ns, p) => runs.get(keyOf(ctx, ns, p));
+
+/** Mostra o que vai ser enviado e para quem. Nada sai antes do clique em Enviar. now(): { data, problem } como estão agora na tela. */
+export async function openAsk({ ctx, ns, now, redraw }) {
+  try { await refresh(); } catch (e) { toast(e.message); return; }
+  const list = agents.filter((a) => a.on);
+  if (!list.length) { openAgents(); return; }
+  const { data, problem } = now(), { el: msg, say } = status(), ready = redact(brief(data, problem, { ns, env: ctx.env }));
+  const last = store.get('aiPicked', []), picked = list.filter((a) => last.includes(a.id)), start = picked.length ? picked : list;
+  const boxes = list.map((a) => [a, h('input', { type: 'checkbox', checked: start.includes(a), onchange: () => draw() })]);
+  const chosen = () => boxes.filter(([, b]) => b.checked).map(([a]) => a);
+  const text = h('textarea.yaml', { value: ready.text, spellcheck: false, ariaLabel: 'Texto que será enviado' }), extra = h('textarea', { rows: 2, ariaLabel: 'Observação', placeholder: 'Opcional. Exemplo: começou depois da troca do certificado, só no checkout.' });
+  const sure = h('input', { type: 'checkbox' }), sureLabel = h('span'), sureBox = h('label.sure', null, sure, sureLabel), go = h('button.primary', { type: 'button' });
+  const size = h('span.dim');
+  function draw() {
+    const to = chosen(), out = [...new Set(to.filter((a) => !a.local).map((a) => a.host))], risky = ctx.env === 'prod' || !ctx.env;
+    sureBox.hidden = !out.length || !risky;
+    sureLabel.textContent = `${ctx.env === 'prod' ? 'Este cluster é de produção.' : 'O nome deste cluster não diz se ele é de produção.'} Conferi o texto e ele pode ir para ${out.join(', ')}.`;
+    go.disabled = !to.length; go.textContent = to.length > 1 ? `Enviar para ${to.length} agentes` : to.length ? `Enviar para ${to[0].name}` : 'Escolha um agente';
+    size.textContent = `${plural(text.value.length, 'caractere', 'caracteres').replace(/\d+/, (n) => Number(n).toLocaleString('pt-BR'))}, cerca de ${Math.ceil(text.value.length / 3.5 / 100) / 10} mil tokens por agente`;
+  }
+  text.oninput = draw;
+  go.onclick = () => {
+    if (!sureBox.hidden && !sure.checked) { say('Marque a confirmação para enviar.'); sure.focus(); return; }
+    if (!text.value.trim()) { say('Não há nada para enviar.'); return; }
+    const to = chosen(), note = redact(extra.value.trim()).text;
+    store.set('aiPicked', to.map((a) => a.id));
+    begin(keyOf(ctx, ns, problem), to, `${text.value.trim()}${note ? `\n\nObservação de quem está investigando: ${note}` : ''}`, () => openAsk({ ctx, ns, now, redraw }), redraw);
+    $('#dlg').close(); redraw();
+  };
+  frame(problem ? `Analisar com IA: ${problem.title}` : 'Analisar tudo com IA', problem ? `${problem.target.kind} ${problem.target.ns ? `${problem.target.ns}/` : ''}${problem.target.name}` : ns || 'Todos os namespaces', h('div.ask', null,
+    h('fieldset', null, h('legend', null, 'Quem vai analisar'), boxes.map(([a, b]) => h('label', null, b, h('b', null, a.name), h('span', null, `${a.model} · ${a.local ? 'neste computador' : a.host}`)))),
+    h('label.field', null, 'Quer acrescentar algo?', extra),
+    h('div', null, h('b', null, 'O que será enviado'), h('p.dim', null, `${ready.hidden ? `Escondi ${plural(ready.hidden, 'trecho que parecia sensível', 'trechos que pareciam sensíveis')}, como senha, token, e-mail ou IP.` : 'Não encontrei senhas, tokens, e-mails nem IPs.'} Essa busca é automática e pode falhar: leia o texto e apague o que não puder sair. Nomes de namespaces, pods e serviços vão junto.`)), text, size),
+  [msg, h('div.dfoot', null, sureBox, h('span.grow'), go)]);
+  draw(); go.focus();
+}
+
+function begin(key, to, text, again, redraw) {
+  runs.get(key)?.stop();
+  const grid = h('div.aians'), foot = h('div.chips'), sent = h('pre', { hidden: true }, text), items = [];
+  const el = h('section.ai', null, h('h3', null, 'Análise da IA'), grid, foot, sent, h('p.dim', null, 'IA erra. Confira a evidência e leia cada comando antes de executar.'));
+  el.stop = () => items.forEach((i) => i.ac?.abort());
+  const footer = () => {
+    const ok = items.filter((i) => i.reply && i.mode === 'analisar'), judge = ok[0]?.agent, busy = items.some((i) => i.ac), compared = items.some((i) => i.mode === 'comparar');
+    foot.replaceChildren(
+      ...(ok.length > 1 && !busy && !compared ? [h('button', { type: 'button', title: `${judge.name} recebe o mesmo texto e as respostas dos outros`, onclick: () => ask(judge, 'comparar', [text, ...ok.map((i) => `\n===== Análise de ${i.agent.name} =====\n${i.reply.text}`)].join('\n')) }, `Pedir a ${judge.name} que compare as respostas`)] : []),
+      h('button', { type: 'button', onclick: () => { sent.hidden = !sent.hidden; footer(); } }, sent.hidden ? 'Ver o que foi enviado' : 'Esconder o que foi enviado'),
+      h('button', { type: 'button', onclick: again }, 'Analisar de novo'),
+      h('button', { type: 'button', onclick: () => { el.stop(); runs.delete(key); redraw(); } }, 'Descartar'));
+  };
+  function ask(agent, mode, body) {
+    const box = h(mode === 'comparar' ? 'article.all' : 'article'), item = { agent, mode };
+    const head = (info, ...buttons) => h('header', null, h('div', null, h('b', null, mode === 'comparar' ? `Comparação, por ${agent.name}` : agent.name), h('div.dim', null, info)), h('span.grow'), ...buttons);
+    items.push(item); grid.append(box);
+    item.run = async () => {
+      const at = Date.now(), ac = item.ac = new AbortController(), clock = h('span'), tick = () => { clock.textContent = `Analisando há ${Math.round((Date.now() - at) / 1000)} s`; };
+      item.reply = null; tick();
+      const timer = setInterval(tick, 1000);
+      box.className = mode === 'comparar' ? 'all' : '';
+      box.replaceChildren(head(agent.model, h('button', { type: 'button', onclick: () => ac.abort() }, 'Cancelar')), h('p.dim', null, clock, '. Modelos que pensam mais podem levar alguns minutos.'));
+      footer();
+      try {
+        const r = item.reply = await post('ai/ask', { id: agent.id, mode, text: body }, ac.signal);
+        const used = r.in || r.out ? `${((r.in ?? 0) + (r.out ?? 0)).toLocaleString('pt-BR')} tokens` : '';
+        box.replaceChildren(head([r.model || agent.model, `${Math.round(r.ms / 1000)} s`, used].filter(Boolean).join(' · '), h('button', { type: 'button', onclick: () => copy(r.text) }, 'Copiar')),
+          ...markdown(r.text), ...(r.cut ? [h('p.warnc', null, 'A resposta bateu no limite de tamanho e veio cortada.')] : []));
+      } catch (e) {
+        box.replaceChildren(head(agent.model, h('button', { type: 'button', onclick: () => item.run() }, 'Tentar de novo')), h('p', { className: ac.signal.aborted ? 'dim' : 'bad' }, ac.signal.aborted ? 'Cancelado.' : e.message));
+      } finally { clearInterval(timer); item.ac = null; footer(); }
+    };
+    item.run();
+  }
+  runs.set(key, el);
+  for (const a of to) ask(a, 'analisar', text);
+}
+
+/** Markdown vira elementos com texto puro: nada que a IA escreva é interpretado como HTML, e links não ficam clicáveis. */
+function markdown(source) {
+  const out = [], line = (t) => inline(t).map(([tag, s]) => (tag ? h(tag, null, s) : s));
+  for (const b of blocks(source)) {
+    if (b.type === 'code') out.push(h('div.code', null, h('pre', null, b.text), h('button', { type: 'button', ariaLabel: 'Copiar comando', onclick: () => copy(b.text) }, 'Copiar')));
+    else if (b.type === 'li') {
+      const cls = `${b.num ? 'OL' : 'UL'} d${b.depth}`, prev = out.at(-1);
+      if (prev?.dataset.list === cls) prev.append(h('li', null, line(b.text)));
+      else { const l = h(`${b.num ? 'ol' : 'ul'}.d${b.depth}`, b.num ? { start: b.num } : null, h('li', null, line(b.text))); l.dataset.list = cls; out.push(l); }
+    } else out.push(h(b.type === 'h' ? 'h4' : 'p', null, line(b.text)));
+  }
+  return out;
+}

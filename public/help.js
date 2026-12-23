@@ -76,7 +76,7 @@ const HELP = {
 
 const EVENTS = ['Avisos recentes do cluster sobre o que aconteceu com cada recurso.', 'Começar uma investigação: falhas de imagem, falta de recursos, reinícios e agendamento.'];
 
-const INCIDENTS = ['Diagnóstico do namespace selecionado: o que está quebrado, a causa provável e o que mudou antes.', 'Começar por aqui quando algo parou de funcionar. Só lê o cluster, não altera nada.'];
+const INCIDENTS = ['Diagnóstico do namespace selecionado: o que está quebrado, a causa provável e o que mudou antes.', 'Começar por aqui quando algo parou de funcionar. Só lê o cluster, não altera nada. Se quiser, peça a opinião de um ou mais agentes de IA.'];
 
 /** { title, what, use } de um tipo ou de uma tela; sem tipo, a ajuda de Eventos. */
 export function helpFor(k) {

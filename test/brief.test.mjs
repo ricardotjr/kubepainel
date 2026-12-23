@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { brief, redact } from '../public/brief.js';
+
+const clean = (t) => redact(t).text;
+test('credenciais de vários formatos não passam', () => {
+  const secrets = {
+    'password=hunter2': 'hunter2', 'DB_PASSWORD: "a b c d"': 'a b c d', '{"user":"ana","senha":"abc123","x":1}': 'abc123', '--api-key=zzz999': 'zzz999', 'token = q1w2e3': 'q1w2e3', "clientSecret: 'p@ss'": 'p@ss',
+    'postgres://app:s3nh@/x@db.loja:5432/app': 's3nh@/x', 'redis://:segredo@cache:6379': 'segredo', 'Authorization: Bearer abc.def-ghi_jkl': 'abc.def-ghi_jkl', 'authorization: Basic dXNlcjpwYXNz': 'dXNlcjpwYXNz',
+    'usando eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln agora': 'eyJzdWIiOiIxIn0', 'chave sk-proj-abcdefghijklmnop falhou': 'abcdefghijklmnop', 'AKIAIOSFODNN7EXAMPLE': 'IOSFODNN7', 'glpat-abcdefghij1234567890': 'abcdefghij',
+    '-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----': 'MIIabc', '-----BEGIN PRIVATE KEY-----\nMIIsemfim': 'MIIsemfim', 'GET /cb?code=1&access_token=xyz987&b=2': 'xyz987', 'cookie: sid=abcdef': 'abcdef',
+    'hash 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08': '9f86d081', 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWZnaGlqa2w=': 'YWJjZGVm',
+  };
+  for (const [text, secret] of Object.entries(secrets)) { const r = redact(text); assert.ok(!r.text.includes(secret), `${text} → ${r.text}`); assert.ok(r.hidden > 0); }
+});
+test('o mesmo segredo com valor entre aspas escapadas sai inteiro', () => assert.equal(clean('{"token":"ab\\"cd","ok":true}'), '{"token":[oculto],"ok":true}'));
+test('dados pessoais saem', () => {
+  assert.equal(clean('cliente ana.silva@loja.com.br cpf 123.456.789-09'), 'cliente [e-mail] cpf [documento]');
+  assert.equal(clean('cnpj 12.345.678/0001-90, cartão 4111 1111 1111 1111'), 'cnpj [documento], cartão [cartão]');
+});
+test('um IP recebe sempre o mesmo número, e os locais ficam', () => {
+  assert.equal(clean('10.0.0.5:5432 recusou 10.0.0.6; de novo 10.0.0.5. Escuta em 127.0.0.1 e 0.0.0.0'), '[IP 1]:5432 recusou [IP 2]; de novo [IP 1]. Escuta em 127.0.0.1 e 0.0.0.0');
+  assert.equal(clean('dial tcp [2001:db8:0:0:0:0:0:1]:443 às 12:34:56'), 'dial tcp [[IP 1]]:443 às 12:34:56');
+});
+test('o que ajuda no diagnóstico continua', () => {
+  for (const t of [
+    'secret "db-credentials" not found', 'MountVolume.SetUp failed for volume "db-secret" : secret "db" not found', "couldn't find key PASSWORD in Secret loja/db", 'O pod usa o Secret db-token, que não existe.',
+    'kube-prometheus-stack-prometheus-node-exporter-28374651-x7k2p', 'reg.loja/api:1.27.3 → reg.loja/api:1.27.4', 'image@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+    '2026-03-10T12:00:00Z', 'exit code 137, limite de 512Mi', '/var/run/secrets/kubernetes.io/serviceaccount', 'pod 3f2504e0-4f89-11d3-9a0c-0305e82c3301', 'dial tcp: lookup db.loja.svc.cluster.local: no such host', 'versão 1.2.3',
+  ]) assert.deepEqual(redact(t), { text: t, hidden: 0 });
+});
+test('texto grande não trava', () => {
+  const at = Date.now();
+  redact(`${'a'.repeat(100_000)} ${'a:'.repeat(30_000)} ${'x.'.repeat(30_000)} ${'http://a'.repeat(10_000)} ${'1'.repeat(50_000)} ${'token'.repeat(10_000)}`);
+  assert.ok(Date.now() - at < 3000, `${Date.now() - at} ms`);
+});
+
+const target = { kind: 'Deployment', gv: 'apps/v1', name: 'api', ns: 'loja' }, other = { kind: 'Service', gv: 'v1', name: 'web', ns: 'loja' };
+const problem = (o = {}) => ({ id: 'p1', code: 'x', level: 'fora', title: 'Processo encerra com erro', cause: 'O processo sai com código 1.', evidence: ['7 reinícios'], next: [], since: '2026-03-10T11:40:00.000Z', target, container: 'api', pods: ['api-1'], affected: { pods: 2, total: 2 },
+  suspects: [{ at: '2026-03-10T11:38:00Z', title: 'Deploy da revisão 3', detail: 'env DB_HOST', target }], keys: ['api'], excerpt: { pod: 'api-1', previous: true, lines: ['FATAL senha=abc'] }, ...o });
+const item = (o) => ({ at: '2026-03-10T11:38:00Z', last: '2026-03-10T11:38:00Z', type: 'mudanca', title: 'Deploy da revisão 3', target, key: 'api', count: 1, ...o });
+const data = (o = {}) => ({ at: '2026-03-10T12:00:00.000Z', problems: [problem(), problem({ id: 'p2', title: 'Service sem pod', target: other, keys: ['web'], excerpt: undefined, suspects: [], container: undefined })],
+  timeline: [item(), item({ key: 'web', target: other, title: 'Seletor mudou' }), item({ type: 'normal', title: 'Imagem baixada', key: 'api' }), item({ title: 'Antiga demais', at: '2026-03-01T00:00:00Z', last: '2026-03-01T00:00:00Z' })], ...o });
+
+test('um problema leva a evidência, o log, as mudanças e só a linha do tempo dele', () => {
+  const t = brief(data(), data().problems[0], { ns: 'loja', env: 'prod' });
+  for (const s of ['Ambiente: produção', 'Namespace: loja', 'Deployment loja/api, container api', '2 de 2', '7 reinícios', '| FATAL senha=abc', 'Mudou antes de começar', 'env DB_HOST', 'Imagem baixada', 'Service sem pod em Service loja/web']) assert.ok(t.includes(s), s);
+  for (const s of ['Seletor mudou', 'Antiga demais']) assert.ok(!t.includes(s), s);
+  assert.ok(!redact(t).text.includes('senha=abc'));
+  const d = new Date('2026-03-10T11:40:00Z'), local = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:00`;
+  assert.match(t, new RegExp(`Horários no fuso UTC[+-]\\d\\d:\\d\\d[\\s\\S]*Desde: 2026-03-\\d\\d ${local}`), 'horário igual ao da tela');
+});
+test('a análise da tela inteira leva todos os problemas, sem eventos de rotina', () => {
+  const t = brief(data(), null, {});
+  for (const s of ['Todos os namespaces', '2 problemas encontrados', '[1]', '[2]', 'Seletor mudou']) assert.ok(t.includes(s), s);
+  assert.ok(!t.includes('Imagem baixada'));
+  const many = brief(data({ problems: Array.from({ length: 50 }, (_, n) => problem({ id: `p${n}` })) }), null, {});
+  assert.match(many, /mais 30 problemas mais leves/); assert.equal(many.match(/FATAL/g).length, 8);
+});

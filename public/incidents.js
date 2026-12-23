@@ -20,8 +20,9 @@ function before(at, since) {
   return m < 1 ? 'no mesmo minuto' : m < 120 ? `${m} min antes` : `${Math.round(m / 60)} h antes`;
 }
 
-/** data: resposta de /api/incidents. openRef(ref, aba, opções) abre o componente ao lado; canOpen diz se o tipo existe aqui. */
-export function incidentView({ data, words, showNs, where, openRef, canOpen, redraw }) {
+/** ai: { ready, ask(problema?), answers(problema?) }, dos agentes de IA; sem agente ativo, `ready` é falso e nada muda na tela.
+ *  data: resposta de /api/incidents. openRef(ref, aba, opções) abre o componente ao lado; canOpen diz se o tipo existe aqui. */
+export function incidentView({ data, words, showNs, where, openRef, canOpen, redraw, ai }) {
   const has = (...parts) => { const t = parts.join(' ').toLowerCase(); return words.every((w) => t.includes(w)); };
   const label = (r) => `${r.kind} ${showNs && r.ns ? `${r.ns}/` : ''}${r.name}`;
   const link = (r) => (canOpen(r) ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); openRef(r); } }, label(r)) : label(r));
@@ -38,7 +39,9 @@ export function incidentView({ data, words, showNs, where, openRef, canOpen, red
         : p.traced && part(p.lastOnly ? 'Mudou nas 24 h antes da última queda' : 'Mudou antes de começar', h('p.dim', null, 'Não achei deploy nem mudança de configuração deste componente nas 24 h anteriores.')),
       part('Próximo passo', bullets(p.next)),
       p.pods.length > 1 && part('Pods afetados', h('p', null, p.pods.slice(0, 12).flatMap((name, i) => [i ? ', ' : '', canOpen({ kind: 'Pod', gv: 'v1' }) ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); openRef({ kind: 'Pod', gv: 'v1', name, ns: p.target.ns }); } }, name) : name]), p.pods.length > 12 && ` e mais ${p.pods.length - 12}`)),
+      ai.answers(p),
       h('div.chips', null,
+        ai.ready && h('button.primary', { onclick: () => ai.ask(p) }, 'Analisar com IA'),
         canOpen(p.target) && h('button', { onclick: () => openRef(p.target) }, `Abrir ${p.target.kind}`),
         p.pod && p.target.kind !== 'Pod' && canOpen({ kind: 'Pod', gv: 'v1' }) && h('button', { onclick: () => openRef({ kind: 'Pod', gv: 'v1', name: p.pod, ns: p.target.ns }) }, 'Abrir pod'),
         p.log && h('button', { onclick: () => openRef({ kind: 'Pod', gv: 'v1', name: p.pod, ns: p.target.ns }, 'logs', { previous: x?.previous }) }, 'Ver log completo'),
@@ -70,7 +73,8 @@ export function incidentView({ data, words, showNs, where, openRef, canOpen, red
   const period = h('select', { ariaLabel: 'Período da linha do tempo', onchange: () => { store.set('incHours', Number(period.value)); redraw(); } }, PERIODS.map(([v, t]) => h('option', { value: v, selected: v === hours }, t)));
   return h('div.inc', null,
     ...data.notes.map((n) => h('div.note', null, n)),
-    h('div.ihead', null, h('h2', null, 'Problemas'), h('span.dim', null, counts.map(([l, n]) => `${n} ${LEVEL[l].toLowerCase()}`).join(' · ')), h('span.grow'), h('span.dim', { title: full(data.at) }, `Analisado às ${time(data.at, true)}`)),
+    h('div.ihead', null, h('h2', null, 'Problemas'), h('span.dim', null, counts.map(([l, n]) => `${n} ${LEVEL[l].toLowerCase()}`).join(' · ')), h('span.grow'), h('span.dim', { title: full(data.at) }, `Analisado às ${time(data.at, true)}`), ai.ready && data.problems.length > 1 && h('button', { onclick: () => ai.ask() }, 'Analisar tudo com IA')),
+    ai.answers(),
     ...(problems.length ? problems.map(card) : [h('div.empty', null, data.problems.length ? 'Nenhum problema passa no filtro.' : `Nenhum problema encontrado ${where}. Verifiquei ${data.checked.pods} pods e ${data.checked.services} Services.`)]),
     data.idle.length > 0 && h('p.dim.foot', null, `Com zero réplicas, então ninguém atende: ${data.idle.slice(0, 8).map((r) => `${showNs ? `${r.ns}/` : ''}${r.name}`).join(', ')}${data.idle.length > 8 ? ` e mais ${data.idle.length - 8} Services` : ''}. Se não foi de propósito, aumente as réplicas.`),
     h('div.ihead', { id: 'line' }, h('h2', null, 'Linha do tempo'), scope && h('button.on', { title: 'Mostrar tudo de novo', onclick: () => { scope = null; redraw(); } }, `Só ${scope.label} ✕`), h('span.grow'),

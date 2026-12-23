@@ -31,8 +31,8 @@ export async function api(path, params = {}, signal) {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== null));
   return read(await fetch(`/api/${path}?${q}`, { signal, headers: { 'X-Kubepainel': key() } }).catch(offline));
 }
-export async function post(path, body) {
-  return read(await fetch(`/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kubepainel': key() }, body: JSON.stringify(body) }).catch(offline));
+export async function post(path, body, signal) {
+  return read(await fetch(`/api/${path}`, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Kubepainel': key() }, body: JSON.stringify(body) }).catch(offline));
 }
 function offline(e) {
   if (e.name === 'AbortError') throw e;

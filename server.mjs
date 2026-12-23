@@ -12,6 +12,9 @@ import { listForwards, startForward, stopAll, stopForward } from './lib/forwards
 import { kubectl } from './lib/kubectl.mjs';
 import { stringify } from './lib/json.mjs';
 import * as pending from './lib/pending.mjs';
+import * as agents from './lib/agents.mjs';
+import { PROVIDERS, complete, models } from './lib/ai.mjs';
+import { PROMPTS } from './lib/prompts.mjs';
 import { decode, describeSecret, isSecret, mask } from './lib/write.mjs';
 import { toYAML } from './public/yaml.js';
 
@@ -76,6 +79,7 @@ async function kinds(ctx, refresh) {
 }
 
 const GET = {
+  '/api/ai': () => ({ providers: PROVIDERS, agents: agents.list(), file: agents.FILE }),
   '/api/contexts': async () => ({ ...await listContexts(), stale: codeStamp() !== startedWith }),
   '/api/forwards': () => listForwards(),
   '/api/pending': () => pending.list(),
@@ -188,6 +192,18 @@ const POST = {
   '/api/pending/apply': (b) => pending.apply(b.id),
   '/api/pending/discard': async (b) => pending.discard(b.id),
   '/api/forwards/stop': async (b) => { stopForward(String(b.id)); return { ok: true }; },
+  // Agentes de IA. O navegador não fala com os provedores: o pedido sai daqui, e só quando a pessoa manda.
+  '/api/ai/save': (b) => agents.save(b),
+  '/api/ai/toggle': (b) => agents.toggle(b.id, b.on),
+  '/api/ai/remove': (b) => agents.remove(b.id),
+  '/api/ai/models': (b, gone) => models(agents.draft(b), gone),
+  '/api/ai/test': (b, gone) => complete(agents.draft(b), { system: PROMPTS.testar, text: 'ok?' }, gone),
+  '/api/ai/ask': (b, gone) => {
+    if (!['analisar', 'comparar'].includes(b.mode)) throw bad('Pedido inválido');
+    if (typeof b.text !== 'string' || !b.text.trim()) throw bad('Não há nada para enviar');
+    if (b.text.length > 200_000) throw bad('O texto é grande demais. Analise um problema por vez.', 413);
+    return complete(agents.use(b.id), { system: PROMPTS[b.mode], text: b.text }, gone);
+  },
 };
 
 async function logs(req, res, q) {
@@ -243,7 +259,9 @@ const server = http.createServer(async (req, res) => {
         if (req.headers.origin !== `http://${req.headers.host}` || !req.headers['content-type']?.startsWith('application/json')) throw bad('Origem não permitida', 403);
         const h = Object.hasOwn(POST, url.pathname) && POST[url.pathname];
         if (!h) throw bad('Rota não encontrada', 404);
-        return json(200, await h(await body(req)));
+        const gone = new AbortController();
+        res.on('close', () => gone.abort()); // a pessoa cancelou ou fechou a aba
+        return json(200, await h(await body(req), gone.signal));
       }
       if (req.method !== 'GET') throw bad('Método não permitido', 405);
       if (url.pathname === '/api/logs') return await logs(req, res, q);
