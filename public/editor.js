@@ -178,14 +178,12 @@ function schemaObject(s, defs, lists, skip = []) {
 }
 
 // ---------- criar ----------
-/** Cria um componente do tipo `k`, o que está aberto na tela. */
-export function openCreate({ ctx, env, ns, kind: k, namespaces, onDone }) {
+/** Cria um componente do tipo `k` no namespace `ns`, os que estão selecionados na tela. */
+export function openCreate({ ctx, env, ns, kind: k, onDone }) {
   let form = null, mode = 'form', yamlTouched = false, seq = 0;
   const lists = new Map(), listBox = h('div');
   const name = h('input', { type: 'text', required: true, maxLength: 253, autocomplete: 'off', spellcheck: false, placeholder: 'minha-app' });
-  const nsInput = h('input', { type: 'text', required: true, value: ns || ctx.namespace || 'default', autocomplete: 'off', spellcheck: false });
-  nsInput.setAttribute('list', 'dl-ns');
-  const nsField = h('fieldset.f', null, h('label.field', null, h('span', null, 'Namespace', h('span.req', null, ' *')), nsInput));
+  const nsField = h('fieldset.f', { hidden: !k.namespaced }, h('label.field', null, h('span', null, 'Namespace'), h('input', { type: 'text', value: ns, readOnly: true })), h('small.dim', null, 'É o selecionado no topo da tela.'));
   const nameField = h('fieldset.f', null, h('label.field', null, h('span', null, 'Nome', h('span.req', null, ' *')), name));
   const slot = h('div'), box = yamlBox('');
   box.oninput = () => { yamlTouched = true; };
@@ -197,21 +195,18 @@ export function openCreate({ ctx, env, ns, kind: k, namespaces, onDone }) {
 
   const fill = (dl, items) => dl.replaceChildren(...items.map((n) => h('option', { value: n })));
   const loadList = (key) => {
-    const dl = lists.get(key), at = CLUSTER_WIDE.has(key) ? '' : nsInput.value.trim();
-    if (!at && !CLUSTER_WIDE.has(key)) return;
+    const dl = lists.get(key), at = CLUSTER_WIDE.has(key) ? '' : ns;
     api('list', { ctx: ctx.id, gv: SUGGEST[key], resource: key, ns: at }).then((r) => fill(dl, r.rows.map((x) => x.name)), () => {}); // só sugestões
   };
   const useList = (key) => {
     if (!lists.has(key)) { const dl = h('datalist', { id: `dl-${key}-${++uid}` }); lists.set(key, dl); listBox.append(dl); loadList(key); }
     return lists.get(key).id;
   };
-  nsInput.onchange = () => { for (const key of lists.keys()) if (!CLUSTER_WIDE.has(key)) loadList(key); };
-  const build = () => manifest(k, { name: name.value.trim(), ns: nsInput.value.trim(), values: form?.body ? {} : form?.get(), body: form?.body?.() });
+  const build = () => manifest(k, { name: name.value.trim(), ns, values: form?.body ? {} : form?.get(), body: form?.body?.() });
 
   async function draw() {
     const mine = ++seq;
     form = null; yamlTouched = false;
-    nsField.hidden = nsField.disabled = !k.namespaced;
     const own = formFor(k);
     if (own) { form = curated(own.fields, useList); slot.replaceChildren(form.el); return; }
     slot.replaceChildren(h('div.empty', null, 'Buscando os campos no cluster…'));
@@ -246,11 +241,11 @@ export function openCreate({ ctx, env, ns, kind: k, namespaces, onDone }) {
         if (!el.reportValidity()) return null;
         if (!form) throw new Error('Preencha pela aba YAML.');
         yaml = toYAML(build());
-      } else if (!nsInput.disabled && !nsInput.reportValidity()) return null;
-      return post('pending/add', { ctx: ctx.id, op: 'create', gv: k.gv, resource: k.resource, kind: k.kind, yaml, ns: nsInput.disabled ? '' : nsInput.value.trim(), validate });
+      }
+      return post('pending/add', { ctx: ctx.id, op: 'create', gv: k.gv, resource: k.resource, kind: k.kind, yaml, ns: k.namespaced ? ns : '', validate });
     } });
   box.hidden = true;
-  d.body.append(tabs, el, box, listBox, h('datalist', { id: 'dl-ns' }, namespaces.map((n) => h('option', { value: n }))));
+  d.body.append(tabs, el, box, listBox);
   draw();
   name.focus();
 }

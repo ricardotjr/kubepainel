@@ -67,7 +67,7 @@ O `?` ao lado de cada componente explica o que ele é e para que serve. Os texto
 
 ## Criar e editar
 
-O botão `+`, no canto da lista, cria um componente do tipo que está aberto. Para criar outro, abra-o no menu. O botão não aparece em Eventos nem em tipos que o cluster não permite criar.
+O botão `+`, no canto da lista, cria um componente do tipo que está aberto. Para criar outro, abra-o no menu. O destino é o namespace selecionado no topo; com "Todos os namespaces", o painel pede para escolher um antes. O botão não aparece em Eventos nem em tipos que o cluster não permite criar.
 
 - **Formulário:** os tipos mais usados têm campos próprios. Os demais, inclusive os de CRD, têm os campos montados a partir do esquema do cluster, com as descrições originais.
 - **YAML:** mostra o que o formulário gerou e aceita ajustes ou um manifesto colado. Voltar ao formulário descarta o que foi mudado no YAML.

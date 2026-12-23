@@ -277,10 +277,19 @@ function jump(e) {
 }
 
 // ---------- criar ----------
-$('#addBtn').onclick = () => openCreate({
-  ctx: S.ctx, env: envTag(S.ctx.env), ns: S.ns, kind: S.kind, namespaces: S.namespaces,
-  onDone: kept,
-});
+$('#addBtn').onclick = () => {
+  if (S.kind.namespaced && !S.ns) { needNs(); return; }
+  openCreate({ ctx: S.ctx, env: envTag(S.ctx.env), ns: S.ns, kind: S.kind, onDone: kept });
+};
+function needNs() {
+  const box = $('#ask');
+  box.replaceChildren(h('h2', null, 'Selecione um namespace primeiro'),
+    h('p', null, `A tela está em "Todos os namespaces". Escolha em qual deles o ${S.kind.kind} será criado e clique no + de novo.`),
+    h('div.dfoot', null, h('span.grow'), h('button', { onclick: () => box.close() }, 'Fechar'),
+      h('button.primary', { onclick: () => { box.close(); $('#nsBtn').click(); } }, 'Escolher namespace')));
+  box.showModal();
+  $('.primary', box).focus();
+}
 
 // ---------- alterações em memória ----------
 async function kept() {
@@ -480,7 +489,7 @@ document.addEventListener('mousedown', (e) => { if (!$('#pfPanel').contains(e.ta
 setInterval(() => { if (!document.hidden && (Number($('#pfCount').textContent) || !$('#pfPanel').hidden)) loadForwards().catch(() => {}); }, 5000);
 
 document.addEventListener('keydown', (e) => {
-  if ($('#dlg').open) return;
+  if ($('#dlg').open || $('#ask').open) return;
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') { e.preventDefault(); setSide($('#side').hidden); return; }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape' && !$('#tip').hidden) { hideTip(); return; }

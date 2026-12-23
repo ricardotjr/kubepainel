@@ -95,6 +95,7 @@ a{color:var(--accent)}
 .dfoot{display:flex;gap:8px;align-items:center;padding:10px 12px;border-top:1px solid var(--line)}
 .note{margin:10px 12px;padding:8px 12px;border-radius:5px;background:var(--sel);white-space:pre-wrap}.note pre{padding:6px 0 0}.okc{color:var(--ok)}#dlg .error{max-height:30vh;overflow:auto;flex:none}
 .eye{margin-left:8px;vertical-align:top;padding:0 6px;font-size:12px;line-height:18px}.secret{display:inline-block;max-width:100%;margin-left:8px;padding:1px 6px;border-radius:4px;background:var(--sel)}.secret button{margin-left:8px;padding:0 6px;font-size:11px}
+#ask{width:420px;max-width:92vw;padding:16px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--text);box-shadow:0 12px 40px #0006}#ask::backdrop{background:#0007}#ask h2{font-size:15px;margin:0}#ask .dfoot{border:0;padding:6px 0 0}
 #pend{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 12px;background:light-dark(#fff3d6,#3a2f16);border-bottom:1px solid var(--warn)}
 .change{border-bottom:1px solid var(--line);padding:12px}.chead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.chead b{overflow-wrap:anywhere}.change .note,.change .error{margin:0 0 8px}
 .diff{border:1px solid var(--line);border-radius:5px;overflow:auto;max-height:44vh;font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg)}.diff>div{padding:0 10px}
