@@ -3,10 +3,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT="${1:-dist}"
-NODE="$(node -p 'process.execPath')"
-if otool -L "$NODE" | tail -n +2 | grep -vqE '^\s+(/usr/lib/|/System/)'; then
-  echo "O Node em $NODE depende de bibliotecas externas (comum no Homebrew) e não pode ser embutido." >&2
-  echo "Use um Node do nvm ou de nodejs.org." >&2
+NODE_VERSION=v24.24.0
+case "$(uname -m)" in # checksums de https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
+  arm64) NODE_ARCH=arm64; SHA=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14 ;;
+  *) NODE_ARCH=x64; SHA=584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272 ;;
+esac
+BASE="node-$NODE_VERSION-darwin-$NODE_ARCH"
+TARBALL=".cache/$BASE.tar.gz"
+if [ ! -f "$TARBALL" ]; then
+  echo "Baixando $BASE.tar.gz de nodejs.org…"
+  mkdir -p .cache
+  curl -fsSL "https://nodejs.org/dist/$NODE_VERSION/$BASE.tar.gz" -o "$TARBALL.part"
+  mv "$TARBALL.part" "$TARBALL"
+fi
+if ! echo "$SHA  $TARBALL" | shasum -a 256 -c - >/dev/null; then
+  echo "Checksum não confere: $TARBALL. Apague o arquivo e tente de novo." >&2
   exit 1
 fi
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -19,7 +30,8 @@ swift macos/icon.swift public/icon.svg "$TMP/icon.iconset"
 iconutil -c icns "$TMP/icon.iconset" -o "$APP/Resources/icon.icns"
 wait $SWIFT_PID
 
-cp "$NODE" "$APP/Helpers/node"
+tar -xzf "$TARBALL" -C "$TMP" "$BASE/bin/node"
+cp "$TMP/$BASE/bin/node" "$APP/Helpers/node"
 cp -R server.mjs package.json lib public "$APP/Resources/server/"
 VERSION="$(node -p 'require("./package.json").version')"
 cat > "$APP/Info.plist" <<PLIST

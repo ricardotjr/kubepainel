@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
-const NODE = 'v24.14.0';
-const TARGETS = { // checksums de https://nodejs.org/dist/v24.14.0/SHASUMS256.txt
-  amd64: { node: 'x64', sha: '41cd79bb7877c81605a9e68ec4c91547774f46a40c67a17e34d7179ef11729df' },
-  arm64: { node: 'arm64', sha: 'e7adfca03d9173276114a6f2219df1a7d25e1bfd6bbd771d3f839118a2053094' },
+const NODE = 'v24.24.0';
+const TARGETS = { // checksums de https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
+  amd64: { node: 'x64', sha: 'e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17' },
+  arm64: { node: 'arm64', sha: '1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31' },
 };
 const arch = process.argv[2] ?? 'amd64';
 const target = TARGETS[arch];

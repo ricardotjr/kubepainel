@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
-const NODE = 'v24.14.0', base = `node-${NODE}-win-x64`;
-const SHA = '313fa40c0d7b18575821de8cb17483031fe07d95de5994f6f435f3b345f85c66'; // de https://nodejs.org/dist/v24.14.0/SHASUMS256.txt
+const NODE = 'v24.24.0', base = `node-${NODE}-win-x64`;
+const SHA = '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'; // de https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 // O tar do Windows e o do macOS (bsdtar) leem e gravam zip; o do Git Bash e o do Linux, não.
 const TAR = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';

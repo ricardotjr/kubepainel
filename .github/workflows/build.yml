@@ -24,10 +24,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v7 # este é o Node que vai dentro do app
-        with: { node-version: 24.14.0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24.24.0 }
       - run: command -v kubectl || brew install kubernetes-cli
       - run: npm test
       - run: npm run build:mac
@@ -35,7 +35,7 @@ jobs:
         run: node test/smoke.mjs dist/Kubepainel.app/Contents/Helpers/node dist/Kubepainel.app/Contents/Resources/server/server.mjs
       # O zip do ditto preserva a permissão de executar e a assinatura, que o artefato do GitHub perderia.
       - run: ditto -c -k --keepParent dist/Kubepainel.app "dist/Kubepainel-$(node -p 'require("./package.json").version')-mac-${{ matrix.chip }}.zip"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kubepainel-mac-${{ matrix.chip }}
           path: dist/*.zip
@@ -45,10 +45,10 @@ jobs:
     runs-on: ubuntu-22.04 # a versão mínima suportada
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with: { node-version: 24.14.0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24.24.0 }
       - run: npm test
       - run: npm run build:linux
       - name: Instalar e conferir o pacote gerado
@@ -56,7 +56,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -qy ./dist/kubepainel_*_amd64.deb
           node test/smoke.mjs /usr/lib/kubepainel/node /usr/lib/kubepainel/server/server.mjs
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kubepainel-ubuntu-amd64
           path: dist/*.deb
@@ -66,11 +66,11 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with: { node-version: 24.14.0 }
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24.24.0 }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with: { dotnet-version: 10.0.x }
       - shell: bash
         run: command -v kubectl || choco install kubernetes-cli -y --no-progress
@@ -78,7 +78,7 @@ jobs:
       - run: npm run build:windows
       - name: Conferir o servidor do app gerado
         run: node test/smoke.mjs dist/windows/Kubepainel/node.exe dist/windows/Kubepainel/server/server.mjs
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kubepainel-windows-x64
           path: dist/*.zip
