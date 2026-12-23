@@ -1,6 +1,5 @@
 // Janela de criação (formulário ou YAML) e de edição de manifestos.
 import { $, api, h, post } from './ui.js';
-import { apiGroup, customKinds, isCustom, keyOf, nativeGroups } from './groups.js';
 import { formFor, manifest, resolve, shape } from './forms.js';
 import { toYAML } from './yaml.js';
 
@@ -48,7 +47,7 @@ function dialog({ ctx, env, title, action, send, onDone }) {
   dlg.oninput = (e) => { if (e.target !== sure) { dirty = true; asked = null; } };
   dlg.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
   dlg.oncancel = (e) => e.preventDefault();
-  dlg.onclose = () => dlg.replaceChildren(); // não deixa senhas na página
+  dlg.onclose = () => { if (!dlg.open) dlg.replaceChildren(); }; // não deixa senhas na página; o evento atrasa e a janela pode já ter reaberto
   if (!dlg.open) dlg.showModal();
   return { body, say, twice, touch: () => { dirty = true; } };
 }
@@ -171,15 +170,10 @@ function schemaObject(s, defs, lists, skip = []) {
 }
 
 // ---------- criar ----------
-export function openCreate({ ctx, env, ns, kinds, kind, namespaces, onDone }) {
-  const can = kinds.filter((k) => k.create);
-  let k = can.includes(kind) ? kind : null, form = null, mode = 'form', yamlTouched = false, seq = 0;
+/** Cria um componente do tipo `k`, o que está aberto na tela. */
+export function openCreate({ ctx, env, ns, kind: k, namespaces, onDone }) {
+  let form = null, mode = 'form', yamlTouched = false, seq = 0;
   const lists = new Map(), listBox = h('div');
-  const opt = (x) => h('option', { value: `${keyOf(x)} ${x.gv}`, selected: x === k }, isCustom(x) ? `${x.kind} (${apiGroup(x)})` : x.kind);
-  const custom = customKinds(can);
-  const kindSel = h('select', { required: true }, h('option', { value: '' }, 'Escolha…'),
-    nativeGroups(can).map((g) => h('optgroup', { label: g.title }, g.items.map(opt))),
-    h('optgroup', { label: 'Definição e tipos de CRD' }, can.filter((x) => x.kind === 'CustomResourceDefinition').map(opt), custom.map(opt)));
   const name = h('input', { type: 'text', required: true, maxLength: 253, autocomplete: 'off', spellcheck: false, placeholder: 'minha-app' });
   const nsInput = h('input', { type: 'text', required: true, value: ns || ctx.namespace || 'default', autocomplete: 'off', spellcheck: false });
   nsInput.setAttribute('list', 'dl-ns');
@@ -188,7 +182,7 @@ export function openCreate({ ctx, env, ns, kinds, kind, namespaces, onDone }) {
   const slot = h('div'), box = yamlBox('');
   box.oninput = () => { yamlTouched = true; };
   const el = h('form.create', { onsubmit: (e) => e.preventDefault() },
-    h('div.fields2.head', null, h('fieldset.f', null, h('label.field', null, h('span', null, 'Componente'), kindSel)), nsField, nameField), slot);
+    h('div.fields2.head', null, nameField, nsField), slot);
   // Um campo com problema dentro de "Mais opções" precisa aparecer.
   el.addEventListener('invalid', (e) => { for (let d = e.target.closest('details'); d; d = d.parentElement.closest('details')) d.open = true; }, true);
   const tabs = h('div.tabs', null, h('button.on', { type: 'button', onclick: () => show('form') }, 'Formulário'), h('button', { type: 'button', onclick: () => show('yaml') }, 'YAML'));
@@ -209,8 +203,7 @@ export function openCreate({ ctx, env, ns, kinds, kind, namespaces, onDone }) {
   async function draw() {
     const mine = ++seq;
     form = null; yamlTouched = false;
-    nsField.hidden = nsField.disabled = !!k && !k.namespaced;
-    if (!k) { slot.replaceChildren(h('div.empty', null, 'Escolha o componente que você quer criar.')); return; }
+    nsField.hidden = nsField.disabled = !k.namespaced;
     const own = formFor(k);
     if (own) { form = curated(own.fields, useList); slot.replaceChildren(form.el); return; }
     slot.replaceChildren(h('div.empty', null, 'Buscando os campos no cluster…'));
@@ -230,16 +223,14 @@ export function openCreate({ ctx, env, ns, kinds, kind, namespaces, onDone }) {
   function show(to) {
     if (to === mode) return;
     const swap = () => {
-      if (to === 'yaml') { try { box.value = k ? toYAML(build()) : ''; } catch (e) { d.say(e.message); return; } }
+      if (to === 'yaml') { try { box.value = toYAML(build()); } catch (e) { d.say(e.message); return; } }
       yamlTouched = false; mode = to;
       [...tabs.children].forEach((b, i) => b.classList.toggle('on', (i === 1) === (to === 'yaml')));
       nameField.hidden = nameField.disabled = to === 'yaml'; slot.hidden = to === 'yaml'; box.hidden = to !== 'yaml';
-      kindSel.disabled = to === 'yaml';
     };
     d.twice('form', to === 'form' && yamlTouched, 'Voltar ao formulário descarta o que você mudou no YAML. Clique de novo para confirmar.', swap);
   }
-  kindSel.onchange = () => { k = can.find((x) => `${keyOf(x)} ${x.gv}` === kindSel.value) ?? null; draw(); };
-  const d = dialog({ ctx, env, title: 'Criar componente', action: 'Criar', onDone,
+  const d = dialog({ ctx, env, title: `Criar ${k.kind}`, action: 'Criar', onDone,
     send: (dryRun) => {
       let yaml = box.value;
       if (mode === 'form') {
@@ -248,10 +239,10 @@ export function openCreate({ ctx, env, ns, kinds, kind, namespaces, onDone }) {
         if (!form) throw new Error('Preencha pela aba YAML.');
         yaml = toYAML(build());
       } else if (!nsInput.disabled && !nsInput.reportValidity()) return null;
-      return post('create', { ctx: ctx.id, yaml, ns: nsInput.disabled ? '' : nsInput.value.trim(), dryRun });
+      return post('create', { ctx: ctx.id, gv: k.gv, kind: k.kind, yaml, ns: nsInput.disabled ? '' : nsInput.value.trim(), dryRun });
     } });
   box.hidden = true;
   d.body.append(tabs, el, box, listBox, h('datalist', { id: 'dl-ns' }, namespaces.map((n) => h('option', { value: n }))));
   draw();
-  (k ? name : kindSel).focus();
+  name.focus();
 }

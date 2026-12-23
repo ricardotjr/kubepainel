@@ -167,7 +167,8 @@ const POST = {
     const ctx = await findContext(b.ctx);
     if (typeof b.yaml !== 'string' || !b.yaml.trim()) throw bad('O YAML está vazio');
     if (b.ns && !NAME.test(b.ns)) throw bad('Namespace inválido');
-    return create(ctx, { yaml: b.yaml, ns: b.ns, dryRun: b.dryRun !== false });
+    if (!GV.test(b.gv ?? '') || !/^\w+$/.test(b.kind ?? '')) throw bad('Tipo inválido');
+    return create(ctx, { yaml: b.yaml, gv: b.gv, kind: b.kind, ns: b.ns, dryRun: b.dryRun !== false });
   },
   '/api/replace': async (b) => {
     const ctx = await findContext(b.ctx), ref = refOf(b);

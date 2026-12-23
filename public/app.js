@@ -71,7 +71,7 @@ async function selectContext(ctx, want = {}) {
   if (S.ctx !== ctx) return;
   // Um recurso pode existir em várias versões/grupos; "events" já tem visão própria.
   S.kinds = kinds.filter((k) => k.resource !== 'events');
-  $('#kindFilter').disabled = false; $('#addBtn').hidden = false;
+  $('#kindFilter').disabled = false;
   const prev = want.kind ?? (S.kind === EVENTS ? EVENTS : S.kind && keyOf(S.kind)) ?? 'pods';
   selectKind(prev === EVENTS ? EVENTS : S.kinds.find((k) => keyOf(k) === prev) ?? S.kinds.find((k) => keyOf(k) === 'pods') ?? S.kinds[0]);
   if (want.name && S.kind !== EVENTS) openDetail({ name: want.name, ns: want.ons ?? '' }, want.tab);
@@ -188,6 +188,9 @@ function selectKind(k) {
   $('#rowFilter').value = '';
   $('#bar').hidden = false;
   $('#title').textContent = k === EVENTS ? 'Eventos' : k.kind;
+  const add = $('#addBtn');
+  add.hidden = !k.create; // eventos e tipos que o cluster não deixa criar
+  add.title = add.ariaLabel = `Criar ${k.kind}`;
   $('#toCrds').hidden = k === EVENTS || !isCustom(k);
   $('#warnOnly').hidden = k !== EVENTS;
   $('#wide').parentElement.hidden = k === EVENTS;
@@ -273,7 +276,7 @@ function jump(e) {
 
 // ---------- criar ----------
 $('#addBtn').onclick = () => openCreate({
-  ctx: S.ctx, env: envTag(S.ctx.env), ns: S.ns, kinds: S.kinds, kind: S.kind, namespaces: S.namespaces,
+  ctx: S.ctx, env: envTag(S.ctx.env), ns: S.ns, kind: S.kind, namespaces: S.namespaces,
   onDone: ({ items }) => {
     toast(`Criado: ${items.map((i) => `${i.kind}/${i.name}`).join(', ')}`);
     const it = items[0], k = it && findKind(S.kinds, it);
