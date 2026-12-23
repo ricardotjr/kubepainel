@@ -49,7 +49,7 @@ const GV = /^([a-z0-9.-]+\/)?v[a-z0-9]+$/;
 function refOf(q, needName = true) {
   const ref = { gv: q.gv, resource: q.resource, ns: q.ns || '', name: q.name || '' };
   if (!GV.test(ref.gv ?? '')) throw bad('apiVersion inválida');
-  if (!/^[a-z0-9-]+$/.test(ref.resource ?? '')) throw bad('Recurso inválido');
+  if (!/^[a-z][a-z0-9-]*$/.test(ref.resource ?? '')) throw bad('Recurso inválido');
   if (ref.ns && !NAME.test(ref.ns)) throw bad('Namespace inválido');
   if ((needName || ref.name) && !NAME.test(ref.name)) throw bad('Nome inválido');
   return ref;
@@ -216,7 +216,7 @@ async function logs(req, res, q) {
   if (!ref.ns) throw bad('Falta o namespace');
   const ac = new AbortController();
   res.on('close', () => ac.abort());
-  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   let dropped = 0;
   const send = (ev, data) => {
     if (res.writableEnded || ac.signal.aborted) return;
@@ -242,7 +242,7 @@ async function body(req) {
 
 const server = http.createServer(async (req, res) => {
   const json = (status, data) => {
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(stringify(data));
   };
   try {

@@ -50,32 +50,74 @@ export function brief(data, problem, { ns = '', env = '' } = {}) {
 
 // ---------- dados sensíveis ----------
 const OUT = '[oculto]';
-const SECRET_NAME = 'pass(?:word|wd|phrase)?|senha|pwd|secret|token|api[-_]?key|apikey|credential|credencial|authorization|cookie|private[-_]?key|access[-_]?key|account[-_]?key|session[-_]?id|connection[-_]?string|signature|sig';
+const SECRET_NAME = 'pass(?:word|wd|phrase)?|senha|pwd|secret|token|api[-_]?key|apikey|credential|credencial|authorization|cookie|(?:private|access|account|encryption|app|signing|master|shared|storage|license|deploy|ssh|jwt|hmac|aes)[-_]?key|session[-_]?id|\\.sid|connection[-_]?string|signature|sig';
+const SCHEME = 'Token|Api-?Key|Bearer|Basic|Digest|Negotiate|NTLM|OAuth|JWT|HMAC|Signature|SharedKey|SharedAccessSignature|AWS4-HMAC-SHA256';
+// O nome do campo pode vir entre aspas, e as aspas podem estar escapadas: JSON dentro de JSON é comum em log de requisição.
+const FIELD = `(?:^|[^\\w.-])(?:\\\\{0,8}["'])?[\\w.-]{0,60}?(?:${SECRET_NAME})[\\w.-]{0,60}(?:\\\\{0,8}["'])?(?::|\\s{0,3}=|%3[AD])\\s{0,3}`;
+const VALUE = [
+  '"(?:[^"\\\\]|\\\\.)*"', `'[^']*'`, '\\[[^\\]\\n]{0,4000}\\]', // "…", '…' e [lista]
+  '(\\\\{1,8}["\'])(?:(?!\\2)(?:[^"\'\\\\\\n]|["\']|\\\\{1,8}(?![\\\\"\'])|\\\\{1,8}["\'])){0,4000}\\2', // \"…\"
+  // Sem aspas: para no separador, a não ser que a senha continue depois dele.
+  '(?:[^\\s,;&})\\]]|[,;&})\\]](?!\\s|$|["\'{[\\\\]|[\\w.-]{1,60}\\s?[=:]))+',
+].join('|');
+// CPF e CNPJ só com números: o dígito verificador separa um documento de outro número qualquer.
+const digit = (d, weights) => { const r = weights.reduce((n, w, i) => n + w * (d.charCodeAt(i) - 48), 0) % 11; return String(r < 2 ? 0 : 11 - r); };
+const down = (n, from = 9) => Array.from({ length: n }, (_, i) => ((n - 1 - i) % (from - 1)) + 2);
+const isCpf = (d) => !/^(\d)\1+$/.test(d) && digit(d, down(9, 99)) === d[9] && digit(d, down(10, 99)) === d[10];
+const isCnpj = (d) => !/^(\d)\1+$/.test(d) && digit(d, down(12)) === d[12] && digit(d, down(13)) === d[13];
 const RULES = [
   [/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g, () => OUT],
+  // Cabeçalhos: o valor vai até a aspa que os envolve ou até o fim da linha.
+  [new RegExp(`(["'])((?:proxy-)?authorization|(?:set-)?cookie)(\\s{0,3}:\\s{0,3})(?!\\1)(?:(?!\\1)[^\\n]){1,4000}`, 'gi'), (m, q, name, sep) => `${q}${name}${sep}${OUT}`],
+  [new RegExp(`\\b((?:proxy-)?authorization\\s{0,3}[:=]\\s{0,3})(?:(?:${SCHEME})\\s[^\\n]{1,4000}|[\\w-]{1,30}\\s\\S{16,4000})`, 'gi'), (m, name) => `${name}${OUT}`],
+  [/\b((?:set-)?cookie\s{0,3}[:=]\s{0,3})[\w.%-]{1,200}=[^\n]{0,8000}/gi, (m, name) => `${name}${OUT}`],
   [/\beyJ[\w-]{5,}\.[\w-]+(?:\.[\w-]*)?/g, () => OUT], // JWT
   [/\b(Bearer|Basic)\s+(?!\[oculto\])[\w.~+/=-]{8,}/gi, (m, kind) => `${kind} ${OUT}`],
   [/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/@:"'<>]{0,200}:[^\s"'<>]{1,500}@/gi, (m, scheme) => `${scheme}${OUT}@`], // usuário e senha no endereço
-  [/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abeoprs]|hvs|hvb|npm|pypi|dop_v1|shpat|whsec)[-_][\w-]{10,}/g, () => OUT],
-  [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{30,}/g, () => OUT],
+  [/\b(hooks\.slack\.com\/(?:services|workflows|triggers)|discord(?:app)?\.com\/api\/webhooks|webhook\.office\.com)\/[^\s"'<>]+/gi, (m, site) => `${site}/${OUT}`],
+  [/(\s(?:-u|--user|--proxy-user)(?:\s{1,3}|=)["']?)[^\s:"'=]{1,200}:[^\s"']{1,500}/g, (m, flag) => `${flag}${OUT}`], // curl -u usuario:senha
+  [/(\b(?:mysql|mariadb)(?:-?(?:dump|admin|import))?\s(?:[^\n|;]{0,300}?\s)?-p|\bsshpass\s{1,3}-p\s{0,3})[^\s-]\S{0,200}/g, (m, cmd) => `${cmd}${OUT}`],
+  [/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abeoprs]|xapp|hvs|hvb|npm|pypi|dop_v1|shpat|whsec)[-_][\w-]{10,}|\bAGE-SECRET-KEY-[A-Z0-9]{20,}/g, () => OUT],
+  [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\bya29\.[\w-]{10,}|\bSG\.[\w-]{16,}\.[\w-]{16,}|(?<![\w~.-])[\w~.-]{3}\dQ~[\w~.-]{30,40}/g, () => OUT],
+  [new RegExp(`(<(?:[\\w-]{1,40}:)?[\\w.-]{0,40}(?:${SECRET_NAME})[\\w.-]{0,40}(?:\\s[^<>\\n]{0,200})?>)[^<]{1,2000}(?=<)`, 'gi'), (m, tag) => `${tag}${OUT}`], // <senha>…</senha>
+  [new RegExp(`((?:^|[^\\w.-])[\\w.-]{0,60}?(?:${SECRET_NAME})[\\w.-]{0,60}:[ \\t]{0,3}[|>][+-]?\\d?[+-]?)(?:\\n(?:\\| )?[ \\t]{1,40}\\S[^\\n]*){1,60}`, 'gim'), (m, key) => `${key} ${OUT}`], // bloco YAML
   // senha=…, "token": "…", --api-key=…  Não vale para frases como `secret "db" not found`.
-  [new RegExp(`((?:^|[^\\w.-])["']?[\\w.-]{0,60}?(?:${SECRET_NAME})[\\w.-]{0,60}["']?(?::|\\s{0,3}=)\\s{0,3})(?!\\[oculto\\]|(?:Bearer|Basic) \\[|secret\\b|configmap\\b)("(?:[^"\\\\]|\\\\.)*"|'[^']*'|[^\\s,;&})\\]]+)`, 'gim'), (m, key) => `${key}${OUT}`],
+  [new RegExp(`(${FIELD})(?!\\[oculto\\]|(?:Bearer|Basic) \\[|[|>][+-]?\\d? \\[oculto|secret\\b|configmap\\b)(?:${VALUE})`, 'gim'), (m, key) => `${key}${OUT}`],
   [/(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}/g, () => '[e-mail]'],
-  [/(?<![\d.])\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)|(?<![\d.])\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}(?!\d)/g, () => '[documento]'], // CPF e CNPJ
+  [/(?<![\d.])\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)|(?<![\w.])[A-Z\d]{2}\.[A-Z\d]{3}\.[A-Z\d]{3}\/[A-Z\d]{4}-\d{2}(?!\d)/g, () => '[documento]'], // CPF e CNPJ
+  [/\b(cpf|cnpj)([\s"':=\\]{1,6})\d{11,14}(?!\d)/gi, (m, kind, sep) => `${kind}${sep}[documento]`],
+  [/(?:\+\d{2}\s?\(?\d{2}\)?|\(\d{2}\))\s?\d{4,5}[- ]?\d{4}(?!\d)/g, () => '[telefone]'],
+  [/(?<![\w.-])(?:\d{9}-?\d{2}|\d{12}-?\d{2})(?![\w.-]*\w)/g, (m) => { const d = m.replace('-', ''); return (d.length === 11 ? isCpf : isCnpj)(d) ? '[documento]' : m; }],
   [/(?<![\w.-])\d{4}([ -]?)\d{4}\1\d{4}\1\d{4}(?![\w.-])/g, () => '[cartão]'],
   [/(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={1,2}/g, () => OUT], // base64
+  [/(?<![A-Za-z0-9+/=])(?=[A-Z0-9+/]*[a-z])(?=[a-z0-9+/]*[A-Z])(?=[A-Za-z+/]*\d)[A-Za-z0-9+/]{40}(?![A-Za-z0-9+/=])/g, () => OUT], // chave secreta da AWS
   [/(?<!sha256:)(?<![A-Za-z0-9])(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{32,}(?![A-Za-z0-9])/g, () => OUT], // chaves e identificadores longos
 ];
+/** Fim de uma chave PEM cujo começo ficou fora do trecho do log. */
+function cutPem(text) {
+  if (!text.includes('-----END ')) return text;
+  const lines = text.split('\n');
+  lines.forEach((l, end) => {
+    if (!/-----END [A-Z0-9 ]+-----/.test(l)) return;
+    let n = end;
+    while (n > 0 && /^[|\s]*[A-Za-z0-9+/=]{16,}\s*$/.test(lines[n - 1])) n--;
+    for (let k = n; k <= end; k++) lines[k] = k === n ? OUT : '';
+  });
+  return lines.join('\n');
+}
 const OCTET = '(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)';
-const IP = new RegExp(`(?<![\\w.])(?:${OCTET}\\.){3}${OCTET}(?![\\w]|\\.\\d)|(?<![\\w:])(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}(?![\\w:])`, 'gi');
+const IP = new RegExp(`(?<![\\w.])(?:${OCTET}\\.){3}${OCTET}(?![\\w]|\\.\\d)|(?<![\\w:])(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}(?![\\w:])|(?<![\\w:])(?=[a-f:]{0,40}\\d)(?:[0-9a-f]{1,4}:){1,7}(?::[0-9a-f]{1,4}){1,7}(?![\\w:])|(?<=\\bip-)(?:\\d{1,3}-){3}\\d{1,3}(?![\\w])`, 'gi');
 
 /** { text, hidden }: hidden é quantos trechos saíram. Um mesmo IP vira sempre o mesmo número. */
 export function redact(text) {
   let hidden = 0;
-  for (const [re, to] of RULES) text = text.replace(re, (...m) => { hidden++; return to(...m); });
+  const pem = cutPem(text);
+  if (pem !== text) { hidden++; text = pem; }
+  for (const [re, to] of RULES) text = text.replace(re, (...m) => { const out = to(...m); if (out !== m[0]) hidden++; return out; });
   const ips = new Map();
-  text = text.replace(IP, (ip) => {
-    if (/^(127\.|0\.0\.0\.0$)/.test(ip)) return ip; // só dizem "esta máquina"
+  text = text.replace(IP, (found) => {
+    const ip = found.includes(':') ? found.toLowerCase() : found.replaceAll('-', '.'); // ip-10-0-3-17, nome de nó na AWS
+    if (/^(127\.|0\.0\.0\.0$)/.test(ip)) return found; // só dizem "esta máquina"
     if (!ips.has(ip)) ips.set(ip, ips.size + 1);
     hidden++;
     return `[IP ${ips.get(ip)}]`;

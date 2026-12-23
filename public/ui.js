@@ -1,15 +1,18 @@
 // A chave chega no link (#key=…) e fica só neste navegador, nesta porta. Sai do endereço para não ir parar em prints e favoritos.
-function takeKey() {
-  const given = new URLSearchParams(location.hash.slice(1));
-  if (!given.has('key')) return false;
-  localStorage.setItem('kp:key', given.get('key'));
+async function takeKey() {
+  const given = new URLSearchParams(location.hash.slice(1)), fresh = given.get('key');
+  if (fresh === null) return false;
   given.delete('key');
   history.replaceState(null, '', `${location.pathname}${given.size ? `#${given}` : ''}`);
+  if (fresh === localStorage.getItem('kp:key')) return false;
+  // Um site pode abrir este endereço com uma chave inventada: ela só entra no lugar da boa se o painel a reconhecer.
+  if (!await fetch('/api/kubectl', { headers: { 'X-Kubepainel': fresh } }).then((r) => r.ok, () => false)) return false;
+  localStorage.setItem('kp:key', fresh);
   return true;
 }
-takeKey();
+await takeKey();
 // Servidor reiniciado com a página aberta: o link novo só muda o trecho depois do #, e o navegador não recarrega sozinho.
-addEventListener('hashchange', () => { if (takeKey()) location.reload(); });
+addEventListener('hashchange', async () => { if (await takeKey()) location.reload(); });
 export const key = () => localStorage.getItem('kp:key') ?? '';
 
 export const $ = (s, r = document) => r.querySelector(s);

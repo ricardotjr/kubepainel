@@ -2,6 +2,7 @@
 import { apiGroup, isCustom } from './groups.js';
 
 const HELP = {
+  __proto__: null,
   // Workloads
   Pod: ['A menor unidade que roda no cluster: um ou mais containers que dividem rede e volumes.', 'Ver se a aplicação está de pé, ler logs e investigar reinícios e erros.'],
   Deployment: ['Mantém um número de pods iguais rodando e troca a versão deles aos poucos.', 'Publicar aplicações sem estado, como APIs e sites, com atualização e volta de versão.'],

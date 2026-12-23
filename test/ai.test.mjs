@@ -216,6 +216,13 @@ test('cadastro incompleto é recusado e arquivo com problema não é apagado', a
   }
 });
 
+test('a chave não aparece em mensagem nenhuma', async () => {
+  process.env.KP_TESTE_CHAVE = `${KEY}\n`; assert.equal((await agents.draft({ provider: 'openai', model: 'm', env: 'KP_TESTE_CHAVE' })).key, KEY, 'a quebra de linha do fim sai');
+  process.env.KP_TESTE_CHAVE = `${KEY}\nresto`; await assert.rejects(agents.draft({ provider: 'openai', model: 'm', env: 'KP_TESTE_CHAVE' }), (e) => /quebra de linha/.test(e.message) && !e.message.includes(KEY));
+  reply = () => ({ json: { status: 'failed', error: { message: `denied for Bearer ${KEY}` } } });
+  await assert.rejects(complete({ provider: 'openai', url: base, model: 'm', key: KEY }, { system: 's', text: 't' }), (e) => /denied for/.test(e.message) && !e.message.includes(KEY));
+});
+
 test('Markdown vira partes simples', () => {
   assert.deepEqual(blocks('## Causa ##\nlinha 1\nlinha 2\n\n1. um\n   continua\n   ```bash\n   kubectl get pod\n     -n loja\n   ```\n- **a**\n  - b\n---\n```\nsem fim'), [
     { type: 'h', text: 'Causa' }, { type: 'p', text: 'linha 1\nlinha 2' }, { type: 'li', text: 'um\ncontinua', depth: 0, num: 1 }, { type: 'code', text: 'kubectl get pod\n  -n loja' },

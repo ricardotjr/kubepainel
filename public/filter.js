@@ -27,7 +27,7 @@ export function parseFields(text) {
   return n ? out : null;
 }
 
-const LEVELS = { trace: 'debug', debug: 'debug', dbg: 'debug', info: 'info', information: 'info', notice: 'info', warn: 'warn', warning: 'warn', wrn: 'warn', error: 'error', err: 'error', fatal: 'error', critical: 'error', crit: 'error', panic: 'error', emergency: 'error', alert: 'error' };
+const LEVELS = { __proto__: null, trace: 'debug', debug: 'debug', dbg: 'debug', info: 'info', information: 'info', notice: 'info', warn: 'warn', warning: 'warn', wrn: 'warn', error: 'error', err: 'error', fatal: 'error', critical: 'error', crit: 'error', panic: 'error', emergency: 'error', alert: 'error' };
 export function levelOf(text, f) {
   const raw = f && (f.level ?? f.severity ?? f.lvl ?? f.levelname ?? f.loglevel ?? f['log.level'] ?? f.Level);
   if (raw) {

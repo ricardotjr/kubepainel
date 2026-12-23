@@ -181,8 +181,8 @@ A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pr
 
 O que sai do computador:
 
-- Só o texto mostrado na janela, que você pode editar: o problema, a evidência, o fim do log, a linha do tempo e os outros problemas. O nome do cluster não vai; nomes de namespaces, pods e serviços vão.
-- Senhas, tokens, e-mails, CPF, CNPJ, cartões e IPs são trocados por marcas como `[oculto]`. A busca é automática e pode falhar: leia antes de enviar.
+- Só o texto mostrado na janela, que você pode editar: o problema, a evidência, o fim do log, a linha do tempo e os outros problemas. O nome do cluster não vai, mas alguns provedores, como o GKE, o colocam no nome dos nós. Nomes de namespaces, pods, serviços e nós vão.
+- Senhas, tokens, e-mails, telefones, CPF, CNPJ, cartões e IPs são trocados por marcas como `[oculto]`. A busca é automática e pode falhar: leia antes de enviar.
 - Em produção, ou em um cluster cujo nome não diz o ambiente, é preciso confirmar o envio para fora.
 - Para OpenAI, Azure e Gemini, o pedido vai com a opção de não guardar a conversa. O que cada provedor retém além disso depende do contrato da sua conta.
 - O Claude Opus 5.6, sugerido para a Anthropic, exige retenção de 30 dias. Se a sua conta usa retenção zero, troque o modelo por `claude-opus-5-5`.
@@ -239,17 +239,17 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 - As consultas passam por um `kubectl proxy` que recusa POST, PUT, PATCH e DELETE. O painel só grava quando você clica em Aplicar (`kubectl create` ou `kubectl replace`), com as permissões do seu usuário; não existe rota que grave sem passar pela memória. Ele não apaga recursos.
 - Atende somente em `127.0.0.1` e recusa pedidos vindos de outros sites.
 - Só responde a quem abriu o link com a chave da execução atual. Outros usuários e programas do computador não conseguem consultar nem alterar nada pelo painel. Os apps cuidam da chave sozinhos.
-- Antes de aplicar uma alteração ou religar um port-forward, confere se o contexto ainda aponta para o mesmo cluster.
+- Antes de aplicar uma alteração ou religar um port-forward, confere se o contexto ainda aponta para o mesmo endereço. Ao aplicar, confere também se quem responde nele é o mesmo cluster, pelo identificador do namespace `kube-system`, quando seu usuário pode ler esse dado.
 - O `kubectl` instalado pelo painel vem de dl.k8s.io e só vai para o lugar se o checksum for o que está fixado no código.
 - Um port-forward aberto atende qualquer programa deste computador, como no `kubectl port-forward`. Encerre o que não estiver usando.
 - Alterações em memória ficam só no processo do servidor, nunca em disco. Nos detalhes, valores de Secret aparecem ocultos.
-- A tela Incidentes lê só os metadados de ConfigMaps e Secrets; os valores nem saem do cluster.
+- A tela Incidentes pede ao cluster só os metadados de ConfigMaps e Secrets, sem os valores. Quem usa `kubectl apply` deixa uma cópia do Secret em uma anotação; ela chega ao servidor do painel, na sua máquina, e é descartada sem ir para a tela.
 - Chaves de IA ficam no cofre do kubepainel, `cofre.json`, na pasta do cadastro (`~/.config/kubepainel`; no Windows, `%APPDATA%\Kubepainel`). Só a senha mestra abre esse arquivo. Ela não é gravada: quem copiar a pasta, ou um backup dela, não lê as chaves. Esquecer a senha significa cadastrar as chaves de novo.
 - O cofre é nosso, e a criptografia é padrão: AES-256-GCM, com a senha passando por scrypt. Cada chave fica presa ao endereço do agente; mudar o endereço no arquivo não a leva para outro serviço.
 - Depois de aberto, o cofre fica assim até você trancar ou fechar o painel. As chaves abertas ficam só na memória.
 - As chaves não voltam para a tela, não aparecem em mensagens de erro e só vão para o endereço cadastrado; se ele mudar, a chave é pedida de novo.
 - As respostas da IA são mostradas como texto puro: nada nelas vira HTML, link ou comando.
-- Valores de Secret não chegam à tela até você clicar no 👁 da linha. O Describe de um Secret mostra só as chaves e o tamanho.
+- Valores de Secret não chegam à tela até você clicar no 👁 da linha. O Describe de um Secret mostra só as chaves e o tamanho. Anotações que repetem um valor, como as do `kubectl apply` e do kapp, também aparecem ocultas.
 - Aplicar em produção, ou em um cluster cujo nome não diz o ambiente, pede uma confirmação a mais.
 - Se o servidor for morto à força (`kill -9`), um `kubectl` de port-forward pode continuar aberto. Encerre-o pelo sistema.
 

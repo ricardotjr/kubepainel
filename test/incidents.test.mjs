@@ -128,6 +128,11 @@ test('linha do tempo junta repetições e reconhece o dono de um pod que já sum
   const l = timeline({ replicasets: [rs('api-abc', 1, 9000)], events: [e('api-abc-1', 20), e('api-abc-2', 15), e('api-abc-3', 2)] }, [], NOW).items.filter((i) => i.type === 'falha');
   assert.deepEqual(l.map((i) => [i.objects, i.count, i.target.kind]), [[1, 3, 'Deployment'], [2, 6, 'Deployment']]);
 });
+test('linha enorme no log não trava a leitura', () => {
+  const at = Date.now();
+  for (const w of ['relation ', 'migration ', 'missing env ', 'error ']) readLog(`error ${w.repeat(60_000)}`);
+  assert.ok(Date.now() - at < 1000, `${Date.now() - at} ms`);
+});
 test('trecho do log acha o último erro e sugere a causa', () => {
   const r = readLog([...Array.from({ length: 30 }, (_, i) => `info ${i}`), '\x1b[31mError: connect ECONNREFUSED 10.0.0.5:5432\x1b[0m', '    at Socket.x', 'saindo'].join('\n'));
   assert.equal(r.hint, 'uma dependência recusou a conexão'); assert.ok(r.lines.includes('Error: connect ECONNREFUSED 10.0.0.5:5432')); assert.equal(r.lines.at(-1), 'saindo');

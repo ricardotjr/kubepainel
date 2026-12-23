@@ -176,8 +176,9 @@ namespace Kubepainel
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             // Instalações recentes nem sempre entram no PATH de quem já estava com a sessão aberta.
+            // Só pastas do próprio usuário ou de administrador: em C:\ProgramData qualquer usuário da máquina poderia criar a pasta e pôr um kubectl falso.
             string path = string.Join(";", new[] { Environment.GetEnvironmentVariable("PATH"), Path.Combine(local, @"Microsoft\WinGet\Links"),
-                @"C:\ProgramData\chocolatey\bin", Path.Combine(home, @"scoop\shims"), Path.Combine(home, @".krew\bin"), @"C:\Program Files\Docker\Docker\resources\bin" }.Where(p => !string.IsNullOrEmpty(p)));
+                Path.Combine(home, @"scoop\shims"), Path.Combine(home, @".krew\bin"), @"C:\Program Files\Docker\Docker\resources\bin" }.Where(p => !string.IsNullOrEmpty(p)));
             var info = new ProcessStartInfo(Path.Combine(Base, "node.exe"), "\"" + Path.Combine(Base, "server", "server.mjs") + "\"")
             {
                 WorkingDirectory = home, UseShellExecute = false, CreateNoWindow = true,

@@ -6,6 +6,9 @@ const entry = (text, extra = {}) => { const fields = parseFields(text); return {
 const hit = (q, e) => compile(q).test(e);
 const j = entry('{"level":"ERROR","http":{"status":503,"path":"/v1/users"},"msg":"falha ao salvar","dur":12.5}');
 
+test('nível com nome estranho não derruba o filtro', () => {
+  for (const l of ['constructor', '__proto__', 'toString']) { const e = entry(`{"level":"${l}","msg":"x"}`); assert.equal(typeof e.level, 'string', l); assert.equal(hit('level=error', e), false); }
+});
 test('campos JSON', () => {
   assert.equal(j.fields['http.status'], '503');
   for (const q of ['level=error', 'http.status>=500', 'status=503', 'status=500,503', 'path~^/v1', 'msg="falha ao salvar"', 'salvar', 'pod=api-1', 'dur<13', '-level=info', 'status!=200', 'status=*', 'foo!=1', 'level=error status>500 falha']) assert.ok(hit(q, j), q);

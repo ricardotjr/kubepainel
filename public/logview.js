@@ -15,7 +15,7 @@ export function logView(ref, root, { previous } = {}) {
   const isPod = ref.resource === 'pods';
   const opt = (v, t) => h('option', { value: v }, t);
 
-  const q = h('input.q', { type: 'search', placeholder: 'Filtro: level=error status>=500 path~users "texto livre"', ariaLabel: 'Filtrar logs', spellcheck: false, value: store.get('logQuery', '') });
+  const q = h('input.q', { type: 'search', placeholder: 'Filtro: level=error status>=500 path~users "texto livre"', ariaLabel: 'Filtrar logs', spellcheck: false, value: sessionStorage.getItem('kp:logQuery') ?? '' });
   const container = h('select', { ariaLabel: 'Container' }, opt('', 'Todos os containers'));
   const pod = h('select', { ariaLabel: 'Pod', hidden: isPod }, opt('', 'Todos os pods'));
   const tail = h('select', { ariaLabel: 'Quantidade inicial' }, opt(100, 'Últimas 100'), opt(500, 'Últimas 500'), opt(2000, 'Últimas 2.000'), opt(10000, 'Últimas 10.000'));
@@ -52,7 +52,7 @@ export function logView(ref, root, { previous } = {}) {
     applyFilter();
   }
   function applyFilter() {
-    store.set('logQuery', q.value);
+    sessionStorage.setItem('kp:logQuery', q.value); // some ao fechar a aba: o filtro pode ter um valor sensível vindo do log
     filter = compile(q.value);
     ferr.hidden = !filter.error; ferr.textContent = filter.error;
     redraw();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LAST, MASK, decode, describeSecret, mask, toObject, unmask } from '../lib/write.mjs';
+import { LAST, MASK, decode, describeSecret, mask, maskPair, toObject, unmask } from '../lib/write.mjs';
 import { formFor, manifest } from '../public/forms.js';
 
 const live = () => ({ metadata: { annotations: { [LAST]: 'orig' } }, data: { a: 'YQ==', b: 'Yg==' } });
@@ -41,6 +41,17 @@ test('formulários geram o manifesto', () => {
 test('YAML vira objeto sem cluster nem kubeconfig', async () => {
   assert.deepEqual(await toObject('apiVersion: x.io/v1\nkind: Foo\nmetadata: {name: a}\nspec: {b: 1}\n'), { apiVersion: 'x.io/v1', kind: 'Foo', metadata: { name: 'a' }, spec: { b: 1 } });
   await assert.rejects(toObject('a: ['), /YAML inválido/);
+});
+test('anotação que repete o valor de um Secret também sai', () => {
+  const b64 = Buffer.from('segredo-longo').toString('base64'), notes = { 'kapp.k14s.io/original': `{"data":{"a":"${b64}"}}`, texto: `era ${b64}`, aberta: 'usa segredo-longo', dono: 'time-a', [LAST]: 'x' };
+  const make = (o = {}) => ({ metadata: { name: 's', annotations: { ...notes, ...o } }, data: { a: b64 } }), o = make();
+  mask(o); assert.deepEqual(o.metadata.annotations, { 'kapp.k14s.io/original': MASK, texto: MASK, aberta: MASK, dono: 'time-a', [LAST]: MASK });
+  assert.deepEqual(unmask(o, make()), make(), 'salvar sem mexer mantém tudo');
+  const before = make(), after = make({ aberta: 'agora segredo-longo', dono: 'time-b' }); maskPair(before, after);
+  assert.ok(!JSON.stringify([before, after]).includes(b64) && !JSON.stringify([before, after]).includes('segredo-longo'));
+  assert.equal(after.metadata.annotations.dono, 'time-b'); assert.notEqual(after.metadata.annotations.aberta, before.metadata.annotations.aberta, 'a mudança aparece');
+  const text = `Name:         s\nLabels:       <none>\nAnnotations:  dono: time-a\n              kapp.k14s.io/original:\n                {"data":{"a":"${b64}"}}\n\nType:  Opaque\n\nData\n====\na:  13 bytes\n`, out = describeSecret(text, make());
+  assert.ok(!out.includes(b64) && out.includes('dono: time-a') && out.includes('Type:  Opaque') && out.includes('Labels:'), out);
 });
 test('describe de Secret mostra só chave e tamanho', () => {
   const text = 'Name: s\nType: kubernetes.io/service-account-token\n\nData\n====\ntoken:  valor-aberto\nca.crt: 3 bytes\n';
