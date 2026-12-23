@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CRD, customKinds, findKind, keyOf, nativeGroups } from '../public/groups.js';
+import { hasHelp, helpFor } from '../public/help.js';
 
 const k = (resource, kind, gv) => ({ resource, kind, gv, short: '', namespaced: true });
 const kinds = [
@@ -29,4 +30,10 @@ test('evento aponta para o tipo da API certa', () => {
   assert.equal(findKind(kinds, { kind: 'Deployment', gv: 'apps/v1beta1' }).gv, 'apps/v1');
   assert.equal(findKind(kinds, { kind: 'Pod', gv: 'v1' }).gv, 'v1');
   assert.equal(findKind(kinds, { kind: 'Pod', gv: 'x.io/v1' }), undefined);
+});
+test('todo tipo nativo do menu tem ajuda própria', () => {
+  const all = [...groups.flatMap((g) => g.items), kinds.find((x) => keyOf(x) === CRD)];
+  assert.deepEqual(all.filter((x) => !hasHelp(x)).map((x) => x.kind), []);
+  assert.match(helpFor(kinds.find((x) => x.kind === 'KongPlugin')).what, /configuration\.konghq\.com/);
+  assert.equal(helpFor(null).title, 'Eventos');
 });

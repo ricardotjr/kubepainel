@@ -1,5 +1,6 @@
 import { $, age, api, copy, h, picker, post, store, toast } from './ui.js';
 import { CRD, apiGroup, customKinds, findKind, isCustom, keyOf, nativeGroups } from './groups.js';
+import { helpFor } from './help.js';
 import { logView } from './logview.js';
 
 const HAS_LOGS = new Set(['pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'replicationcontrollers', 'jobs', 'cronjobs', 'services']);
@@ -94,6 +95,31 @@ $('#nsBtn').onclick = (e) => {
 const searchText = (k, title = 'crd') => `${k.kind} ${k.resource} ${k.short} ${k.gv} ${title}`;
 const crdKind = () => S.kinds.find((k) => keyOf(k) === CRD);
 
+// Ajuda: aparece ao passar o mouse ou focar no "?"; o clique a mantém aberta.
+let tipPinned = null;
+function hideTip() { $('#tip').hidden = true; tipPinned = null; }
+function showTip(button, k) {
+  const { title, what, use } = helpFor(k), tip = $('#tip');
+  tip.replaceChildren(h('b', null, title), h('p', null, what), h('p', null, h('span.dim', null, 'Para que serve: '), use));
+  tip.hidden = false;
+  const r = button.getBoundingClientRect();
+  tip.style.left = `${Math.min(r.right + 10, innerWidth - tip.offsetWidth - 8)}px`;
+  tip.style.top = `${Math.max(8, Math.min(r.top - 8, innerHeight - tip.offsetHeight - 8))}px`;
+}
+function helpButton(k) {
+  const leave = () => { if (tipPinned !== b) { if (tipPinned) return; hideTip(); } };
+  const b = h('button.help', {
+    ariaLabel: `O que é ${helpFor(k).title}?`,
+    onmouseenter: () => { if (!tipPinned) showTip(b, k); }, onmouseleave: leave,
+    onfocus: () => { if (!tipPinned) showTip(b, k); }, onblur: () => { if (tipPinned === b) tipPinned = null; leave(); },
+    onclick: () => { if (tipPinned === b) hideTip(); else { showTip(b, k); tipPinned = b; } },
+  }, '?');
+  b.setAttribute('aria-describedby', 'tip');
+  return b;
+}
+$('#side').addEventListener('scroll', hideTip);
+document.addEventListener('mousedown', (e) => { if (!e.target.closest('.help, #tip')) hideTip(); });
+
 /** Grupo recolhível que lembra a escolha; sem escolha, vem fechado. */
 function group(title, kids) {
   const el = h('details.group', { open: store.get('groups', {})[title] ?? false },
@@ -101,10 +127,13 @@ function group(title, kids) {
   return el;
 }
 function drawKinds() {
+  hideTip();
   $('#kindBtn b').textContent = S.kind === EVENTS ? 'Eventos' : S.kind?.kind ?? '—';
   const words = $('#kindFilter').value.toLowerCase().split(/\s+/).filter(Boolean);
   const match = (text) => words.every((w) => text.toLowerCase().includes(w));
-  const btn = (k, label, hint, on = S.kind === k) => h(`button${on ? '.on' : ''}`, { title: k === EVENTS ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label, hint && h('small', null, hint));
+  const btn = (k, label, hint, on = S.kind === k) => h('div.item', null,
+    h(`button.kind${on ? '.on' : ''}`, { title: k === EVENTS ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label, hint && h('small', null, hint)),
+    helpButton(k === EVENTS ? null : k));
   const out = [];
   if (match('eventos events')) out.push(btn(EVENTS, 'Eventos'));
   for (const g of nativeGroups(S.kinds)) {
@@ -375,6 +404,7 @@ setInterval(() => { if (!document.hidden && (Number($('#pfCount').textContent) |
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') { e.preventDefault(); setSide($('#side').hidden); return; }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Escape' && !$('#tip').hidden) { hideTip(); return; }
   const typing = /INPUT|SELECT|TEXTAREA/.test(e.target.tagName);
   if (e.key === '/' && !typing) { const t = $('#detail .q') ?? $('#rowFilter'); e.preventDefault(); t.focus(); }
   else if (e.key === 'Escape' && !typing && S.sel) { closeDetail(); saveHash(); drawList(); }

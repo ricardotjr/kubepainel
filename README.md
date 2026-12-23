@@ -63,6 +63,8 @@ O menu mostra os tipos nativos do Kubernetes, em grupos que começam fechados: W
 
 Os tipos criados por CRD (do seu projeto ou de produtos como Kong e Calico) não ocupam o menu. Abra **CustomResourceDefinition**, clique na CRD e em "Ver …" para listar os recursos dela. Eles também aparecem na busca do menu.
 
+O `?` ao lado de cada componente explica o que ele é e para que serve. Os textos ficam em `public/help.js`.
+
 ## Filtro de logs
 
 Os termos se somam. Campos são lidos de logs em JSON ou `chave=valor`.
@@ -126,7 +128,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/forwards.mjs` | port-forwards |
 | `lib/kubectl.mjs`, `lib/yaml.mjs` | execução do kubectl e geração de YAML |
 | `public/app.js` | telas de contexto, lista e detalhe |
-| `public/groups.js` | grupos do menu lateral |
+| `public/groups.js`, `public/help.js` | grupos e ajuda do menu lateral |
 | `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |
 | `public/ui.js`, `public/style.css` | peças de interface e estilo |
 | `macos/` | janela em Swift, ícone e build do `.app` |
