@@ -19,6 +19,15 @@ test('Secret: texto e binário', () => {
   assert.deepEqual(decode(Buffer.from('ação\n').toString('base64')), { text: 'ação\n' });
   assert.deepEqual(decode(Buffer.from([0xff, 0xfe, 0]).toString('base64')), { binary: 3 });
 });
+test('verificações de saúde', () => {
+  const pod = (values) => manifest({ kind: 'Pod', gv: 'v1', namespaced: true }, { name: 'p', ns: 'x', values: { image: 'a', ...values } }).spec.containers[0];
+  const c = pod({ port: '80', liveType: 'http', livePath: '/vivo', liveDelay: '0', readyType: 'tcp', readyPort: '81', readyOk: '2', startType: 'exec', startCmd: 'cat\n/x', startFail: '30' });
+  assert.deepEqual(c.livenessProbe, { httpGet: { path: '/vivo', port: 80 }, initialDelaySeconds: 0 });
+  assert.deepEqual(c.readinessProbe, { tcpSocket: { port: 81 }, successThreshold: 2 });
+  assert.deepEqual(c.startupProbe, { exec: { command: ['cat', '/x'] }, failureThreshold: 30 });
+  assert.deepEqual(pod({ liveType: '' }), { name: 'p', image: 'a' });
+  assert.throws(() => pod({ readyType: 'grpc' }), /Readiness: informe a porta/);
+});
 test('formulários geram o manifesto', () => {
   const dep = manifest({ kind: 'Deployment', gv: 'apps/v1', namespaced: true }, { name: 'api', ns: 'x', values: { replicas: '2', image: 'nginx:1', port: '80', command: 'sh\n-c', args: ' echo oi \n\n', env: [{ k: 'A', v: '1' }, { k: '', v: '' }], labels: [] } });
   assert.deepEqual(dep, { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'api', namespace: 'x' }, spec: { replicas: 2, selector: { matchLabels: { app: 'api' } },

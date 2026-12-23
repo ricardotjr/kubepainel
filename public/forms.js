@@ -1,5 +1,5 @@
 // Formulários de criação: campos e como eles viram um manifesto. Tipos sem formulário aqui usam o esquema do cluster.
-// Campo: { k, label, type, def, req, ph, hint, options, suggest, cols, when, group }
+// Campo: { k, label, type, def, req, ph, hint, options, suggest, cols, when, group, sub: [título, explicação] }
 const on = (v) => (v === '' || v === null || v === undefined ? undefined : v);
 const num = (v) => (on(v) === undefined ? undefined : Number(v));
 const intOr = (v) => (/^\d+$/.test(v ?? '') ? Number(v) : on(v));
@@ -22,6 +22,31 @@ const selector = (hint) => ({ k: 'selector', label: 'Labels dos pods', type: 'ro
 const TARGETS = ['Deployment', 'StatefulSet'];
 
 const group = (title, fields) => fields.map((f) => ({ ...f, group: title }));
+// Verificações de saúde: [campo no manifesto, prefixo dos valores, título, o que acontece quando falha]
+const PROBES = [
+  ['livenessProbe', 'live', 'Liveness', 'A aplicação travou? Se falhar, o container é reiniciado.'],
+  ['readinessProbe', 'ready', 'Readiness', 'Está pronta para receber tráfego? Se falhar, o pod sai do Service até voltar.'],
+  ['startupProbe', 'start', 'Startup', 'Já terminou de subir? Segura as outras duas até passar; se esgotar as falhas, o container é reiniciado.'],
+];
+const probeFields = ([, p, title, about]) => {
+  const type = `${p}Type`, active = (v) => !!v[type], n = (k, label, def, min = 1) => ({ k: `${p}${k}`, label, type: 'number', min, ph: `padrão: ${def}`, when: active });
+  return [
+    { k: type, label: 'Verificar por', type: 'select', options: [['', 'Não verificar'], ['http', 'HTTP'], ['https', 'HTTPS'], ['tcp', 'Porta TCP aberta'], ['grpc', 'gRPC'], ['exec', 'Comando no container']] },
+    { k: `${p}Path`, label: 'Caminho', ph: '/health', req: true, when: (v) => /^http/.test(v[type]) },
+    { k: `${p}Port`, label: 'Porta', type: 'number', min: 1, max: 65535, hint: 'Vazio usa a porta do container.', when: (v) => active(v) && v[type] !== 'exec' },
+    { k: `${p}Cmd`, label: 'Comando', type: 'area', ph: 'cat\n/tmp/pronto', req: true, hint: 'Um item por linha. Passa se terminar com código 0.', when: (v) => v[type] === 'exec' },
+    n('Delay', 'Esperar antes da primeira (s)', 0, 0), n('Period', 'Repetir a cada (s)', 10), n('Timeout', 'Tempo máximo de resposta (s)', 1), n('Fail', 'Falhas seguidas para reprovar', 3),
+    ...(p === 'ready' ? [n('Ok', 'Sucessos seguidos para aprovar', 1)] : []),
+  ].map((f) => ({ ...f, sub: [title, about] }));
+};
+function probe([, p, title], v) {
+  const type = v[`${p}Type`], get = (k) => num(v[`${p}${k}`]);
+  if (!type) return undefined;
+  const port = get('Port') ?? num(v.port);
+  if (type !== 'exec' && !port) throw new Error(`${title}: informe a porta da verificação ou a porta do container.`);
+  const how = { http: { httpGet: { path: v[`${p}Path`], port } }, https: { httpGet: { path: v[`${p}Path`], port, scheme: 'HTTPS' } }, tcp: { tcpSocket: { port } }, grpc: { grpc: { port } }, exec: { exec: { command: lines(v[`${p}Cmd`]) } } }[type];
+  return obj({ ...how, initialDelaySeconds: get('Delay'), periodSeconds: get('Period'), timeoutSeconds: get('Timeout'), failureThreshold: get('Fail'), successThreshold: get('Ok') });
+}
 const CONTAINER = [
   { k: 'image', label: 'Imagem', req: true, ph: 'registro/app:1.0' },
   ...group('Comando e argumentos', [
@@ -30,7 +55,7 @@ const CONTAINER = [
   ]),
   ...group('Rede e saúde', [
     { k: 'port', label: 'Porta do container', type: 'number', min: 1, max: 65535, ph: '8080' },
-    { k: 'health', label: 'Caminho de verificação de saúde', ph: '/health', hint: 'Consultado na porta do container.' },
+    ...PROBES.flatMap(probeFields),
   ]),
   ...group('Variáveis de ambiente', [
     { k: 'env', label: 'Uma a uma', type: 'rows', cols: KV },
@@ -47,7 +72,6 @@ const CONTAINER = [
   ]),
 ];
 function podSpec(name, v, extra = {}) {
-  const probe = on(v.health) && num(v.port) ? { httpGet: { path: v.health, port: num(v.port) } } : undefined;
   const { mounts, ...rest } = extra;
   return obj({
     serviceAccountName: on(v.account), imagePullSecrets: on(v.pull) && [{ name: v.pull }], ...rest,
@@ -57,7 +81,7 @@ function podSpec(name, v, extra = {}) {
       env: some((v.env ?? []).filter((e) => e.k.trim()).map((e) => ({ name: e.k.trim(), value: e.v }))),
       envFrom: some([on(v.envConfig) && { configMapRef: { name: v.envConfig } }, on(v.envSecret) && { secretRef: { name: v.envSecret } }].filter(Boolean)),
       resources: opt({ requests: opt({ cpu: on(v.cpuReq), memory: on(v.memReq) }), limits: opt({ cpu: on(v.cpuLim), memory: on(v.memLim) }) }),
-      readinessProbe: probe, livenessProbe: probe && { ...probe, initialDelaySeconds: 15 }, volumeMounts: mounts,
+      ...Object.fromEntries(PROBES.map((p) => [p[0], probe(p, v)])), volumeMounts: mounts,
     })],
   });
 }

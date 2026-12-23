@@ -121,8 +121,16 @@ function curated(fields, lists) {
   const get = () => Object.fromEntries(made.map((m) => [m.f.k, m.get()]));
   const refresh = () => { const v = get(); for (const m of made) if (m.f.when) m.wrap.hidden = m.wrap.disabled = !m.f.when(v); };
   const groups = [...new Set(made.map((m) => m.f.group).filter(Boolean))];
+  /** Campos soltos do grupo e, abaixo, os conjuntos com título próprio. */
+  const inside = (list) => {
+    const subs = [...new Set(list.map((m) => m.f.sub?.[0]).filter(Boolean))];
+    return [h('div.fields2', null, list.filter((m) => !m.f.sub).map((m) => m.wrap)), ...subs.map((t) => {
+      const own = list.filter((m) => m.f.sub?.[0] === t);
+      return h('div.sub', { role: 'group', ariaLabel: t }, h('b', null, t), h('small.dim', null, own[0].f.sub[1]), h('div.fields2', null, own.map((m) => m.wrap)));
+    })];
+  };
   const el = h('div', { oninput: refresh, onchange: refresh }, h('div.fields2', null, made.filter((m) => !m.f.group).map((m) => m.wrap)),
-    groups.map((g) => h('details.section', { open: true }, h('summary', null, g), h('div.fields2', null, made.filter((m) => m.f.group === g).map((m) => m.wrap)))));
+    groups.map((g) => h('details.section', { open: true }, h('summary', null, g), inside(made.filter((m) => m.f.group === g)))));
   refresh();
   return { el, get, check: () => made.forEach((m) => { if (!m.wrap.disabled) m.check?.(); }) };
 }
