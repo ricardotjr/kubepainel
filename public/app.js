@@ -32,9 +32,10 @@ async function loadContexts() {
 const envTag = (env) => env && h(`span.env.${env}`, null, envName[env]);
 
 $('#ctxBtn').onclick = async (e) => {
+  redrawNs = null;
   const redraw = picker(e.currentTarget, {
     placeholder: 'Buscar contexto…',
-    items: () => S.contexts.map((c) => ({ value: c, label: short(c.name), search: `${c.name} ${c.fileName}`, extra: () => envTag(c.env) })),
+    items: () => S.contexts.map((c) => ({ value: c, current: c.id === S.ctx?.id, label: short(c.name), search: `${c.name} ${c.fileName}`, extra: () => envTag(c.env) })),
     onPick: (c) => selectContext(c),
   });
   await loadContexts().catch((x) => toast(x.message)); // arquivos novos aparecem ao abrir
@@ -55,7 +56,7 @@ async function selectContext(ctx, want = {}) {
   $('#kinds').replaceChildren(h('div.empty', null, 'Conectando…'));
   $('#list').replaceChildren(); $('#bar').hidden = true; showError('');
   saveHash();
-  api('namespaces', { ctx: ctx.id }).then((l) => { if (S.ctx === ctx) S.namespaces = l; }, () => {}); // sem permissão: dá para digitar o nome
+  api('namespaces', { ctx: ctx.id }).then((l) => { if (S.ctx === ctx) { S.namespaces = l; if (!$('#pop').hidden) redrawNs?.(); } }, () => {}); // sem permissão: dá para digitar o nome
   let kinds;
   try { kinds = await api('kinds', { ctx: ctx.id }); } catch (e) {
     if (S.ctx !== ctx) return;
@@ -73,10 +74,11 @@ async function selectContext(ctx, want = {}) {
   if (want.name && S.kind !== EVENTS) openDetail({ name: want.name, ns: want.ons ?? '' }, want.tab);
 }
 
+let redrawNs = null; // seletor de namespace aberto enquanto a lista ainda carrega
 const drawNs = () => { $('#nsBtn b').textContent = S.ns || 'Todos os namespaces'; };
 $('#nsBtn').onclick = (e) => {
   const id = S.ctx.id;
-  picker(e.currentTarget, {
+  redrawNs = picker(e.currentTarget, {
     placeholder: 'Buscar ou digitar namespace…', free: true,
     items: () => {
       const def = store.get('defaultNs', {})[id];
@@ -85,7 +87,7 @@ $('#nsBtn').onclick = (e) => {
         onclick: (ev) => { ev.stopPropagation(); const d = store.get('defaultNs', {}); if (def === v) delete d[id]; else d[id] = v; store.set('defaultNs', d); draw(); },
       }, def === v ? '★ padrão' : '☆');
       const all = [...new Set([...(def ? [def] : []), ...S.namespaces, ...(S.ns ? [S.ns] : [])])];
-      return [{ value: '', label: 'Todos os namespaces', search: 'todos all', extra: star('') }, ...all.map((n) => ({ value: n, label: n, search: n, extra: star(n) }))];
+      return [{ value: '', current: !S.ns, label: 'Todos os namespaces', search: 'todos all', extra: star('') }, ...all.map((n) => ({ value: n, current: n === S.ns, label: n, search: n, extra: star(n) }))];
     },
     onPick: (ns) => { S.ns = ns; drawNs(); closeDetail(); S.data = null; saveHash(); loadList(); },
   });
@@ -165,18 +167,18 @@ function setSide(open) {
 }
 $('#sideBtn').onclick = () => setSide($('#side').hidden);
 setSide(store.get('side', true));
-$('#kindBtn').onclick = (e) => picker(e.currentTarget, {
+$('#kindBtn').onclick = (e) => { redrawNs = null; picker(e.currentTarget, {
   placeholder: 'Buscar tipo…',
   items: () => {
     if (!S.kinds.length) return [];
-    const item = (k, title) => ({ value: k, label: k.kind, search: searchText(k, title), extra: () => h('span.dim', null, title ?? apiGroup(k)) });
+    const item = (k, title) => ({ value: k, current: k === S.kind, label: k.kind, search: searchText(k, title), extra: () => h('span.dim', null, title ?? apiGroup(k)) });
     const crd = crdKind();
-    return [{ value: EVENTS, label: 'Eventos', search: 'eventos events' },
+    return [{ value: EVENTS, current: S.kind === EVENTS, label: 'Eventos', search: 'eventos events' },
       ...nativeGroups(S.kinds).flatMap((g) => g.items.map((k) => item(k, g.title))), ...(crd ? [item(crd, 'CRD')] : []),
       ...($('#pop input').value.trim() ? customKinds(S.kinds).map((k) => item(k)) : [])];
   },
   onPick: (k) => { closeDetail(); selectKind(k); },
-});
+}); };
 
 function selectKind(k) {
   Object.assign(S, { kind: k, data: null, sort: null });

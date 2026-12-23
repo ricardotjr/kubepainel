@@ -53,31 +53,33 @@ export function age(ts) {
   return `${Math.floor(s / 86400)}d`;
 }
 
-/** Lista com busca, navegável por teclado. */
+/** Lista com busca, navegável por teclado. Abre no item com `current`, que também leva a marca ✓. */
 export function picker(anchor, { placeholder, items, onPick, free }) {
   const pop = $('#pop'), input = $('input', pop), box = $('[role=listbox]', pop);
   const r = anchor.getBoundingClientRect();
   pop.style.left = `${r.left}px`; pop.style.top = `${r.bottom + 4}px`;
   input.value = ''; input.placeholder = placeholder;
-  let cur = 0, shown = [];
+  let cur = 0, shown = [], moved = false;
   const draw = () => {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
     shown = items().filter((i) => words.every((w) => i.search.toLowerCase().includes(w)));
     if (free && input.value.trim() && !shown.some((i) => i.value === input.value.trim())) shown.push({ value: input.value.trim(), label: `Usar "${input.value.trim()}"`, search: '' });
+    // Até a pessoa navegar ou buscar, o destaque segue o item atual, mesmo se a lista for recarregada.
+    if (!moved && !words.length) cur = shown.findIndex((i) => i.current);
     cur = Math.max(0, Math.min(cur, shown.length - 1));
-    box.replaceChildren(...shown.map((i, n) => h(`div.opt${n === cur ? '.cur' : ''}`, { role: 'option', ariaSelected: String(n === cur), onclick: () => pick(i) }, h('span', null, i.label), i.extra?.(draw))));
+    box.replaceChildren(...shown.map((i, n) => h(`div.opt${n === cur ? '.cur' : ''}`, { role: 'option', ariaSelected: String(!!i.current), onclick: () => pick(i) }, h('span', null, i.label), i.current && h('span.good', { title: 'Selecionado agora' }, '✓'), i.extra?.(draw))));
     if (!shown.length) box.append(h('div.empty', null, 'Nada encontrado'));
     $('.cur', box)?.scrollIntoView({ block: 'nearest' });
   };
   const close = () => { pop.hidden = true; document.removeEventListener('mousedown', outside); };
   const pick = (i) => { close(); onPick(i.value); };
   const outside = (e) => { if (!pop.contains(e.target)) close(); };
-  input.oninput = () => { cur = 0; draw(); };
+  input.oninput = () => { cur = 0; moved = false; draw(); };
   input.onkeydown = (e) => {
     if (e.key === 'ArrowDown') cur++; else if (e.key === 'ArrowUp') cur--;
     else if (e.key === 'Enter') { if (shown[cur]) pick(shown[cur]); return; }
     else if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus(); return; } else return;
-    e.preventDefault(); draw();
+    moved = true; e.preventDefault(); draw();
   };
   pop.hidden = false; draw(); input.focus();
   setTimeout(() => document.addEventListener('mousedown', outside));
