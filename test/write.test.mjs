@@ -25,5 +25,7 @@ test('formulários geram o manifesto', () => {
     template: { metadata: { labels: { app: 'api' } }, spec: { containers: [{ name: 'api', image: 'nginx:1', ports: [{ containerPort: 80 }], env: [{ name: 'A', value: '1' }] }] } } } });
   const svc = manifest({ kind: 'Service', gv: 'v1', namespaced: true }, { name: 's', ns: 'x', values: { type: 'Headless', selector: [{ k: 'app', v: 'api' }], ports: [{ port: '80', target: 'http', proto: 'TCP' }] } });
   assert.deepEqual(svc.spec, { type: 'ClusterIP', clusterIP: 'None', selector: { app: 'api' }, ports: [{ port: 80, targetPort: 'http', protocol: 'TCP' }] });
+  const role = manifest({ kind: 'KongPlugin', gv: 'configuration.konghq.com/v1', namespaced: true }, { name: 'p', ns: 'x', body: { plugin: 'cors' }, values: { labels: [{ k: 'a', v: 'b' }], annotations: [{ k: 'x.io/y', v: 'true' }, { k: ' ', v: '' }] } });
+  assert.deepEqual(role, { apiVersion: 'configuration.konghq.com/v1', kind: 'KongPlugin', metadata: { name: 'p', namespace: 'x', labels: { a: 'b' }, annotations: { 'x.io/y': 'true' } }, plugin: 'cors' });
   assert.equal(formFor({ kind: 'Service', gv: 'serving.knative.dev/v1' }), null);
 });

@@ -1,6 +1,6 @@
 // Janela de criação (formulário ou YAML) e de edição de manifestos.
 import { $, api, h, post } from './ui.js';
-import { formFor, manifest, resolve, shape } from './forms.js';
+import { META, formFor, manifest, resolve, shape } from './forms.js';
 import { toYAML } from './yaml.js';
 
 const SUGGEST = {
@@ -185,10 +185,11 @@ export function openCreate({ ctx, env, ns, kind: k, onDone }) {
   const name = h('input', { type: 'text', required: true, maxLength: 253, autocomplete: 'off', spellcheck: false, placeholder: 'minha-app' });
   const nsField = h('fieldset.f', { hidden: !k.namespaced }, h('label.field', null, h('span', null, 'Namespace'), h('input', { type: 'text', value: ns, readOnly: true })), h('small.dim', null, 'É o selecionado no topo da tela.'));
   const nameField = h('fieldset.f', null, h('label.field', null, h('span', null, 'Nome', h('span.req', null, ' *')), name));
-  const slot = h('div'), box = yamlBox('');
+  const slot = h('div'), box = yamlBox(''), meta = curated(META, () => '');
+  const metaBox = h('details.moreopts.metabox', null, h('summary', null, 'Labels e annotations'), meta.el);
   box.oninput = () => { yamlTouched = true; };
   const el = h('form.create', { onsubmit: (e) => e.preventDefault() },
-    h('div.fields2.head', null, nameField, nsField), slot);
+    h('div.fields2.head', null, nameField, nsField), slot, metaBox);
   // Um campo com problema dentro de "Mais opções" precisa aparecer.
   el.addEventListener('invalid', (e) => { for (let d = e.target.closest('details'); d; d = d.parentElement.closest('details')) d.open = true; }, true);
   const tabs = h('div.tabs', null, h('button.on', { type: 'button', onclick: () => show('form') }, 'Formulário'), h('button', { type: 'button', onclick: () => show('yaml') }, 'YAML'));
@@ -202,7 +203,7 @@ export function openCreate({ ctx, env, ns, kind: k, onDone }) {
     if (!lists.has(key)) { const dl = h('datalist', { id: `dl-${key}-${++uid}` }); lists.set(key, dl); listBox.append(dl); loadList(key); }
     return lists.get(key).id;
   };
-  const build = () => manifest(k, { name: name.value.trim(), ns, values: form?.body ? {} : form?.get(), body: form?.body?.() });
+  const build = () => manifest(k, { name: name.value.trim(), ns, values: { ...(form?.body ? {} : form?.get()), ...meta.get() }, body: form?.body?.() });
 
   async function draw() {
     const mine = ++seq;
@@ -229,7 +230,7 @@ export function openCreate({ ctx, env, ns, kind: k, onDone }) {
       if (to === 'yaml') { try { box.value = toYAML(build()); } catch (e) { d.say(e.message); return; } }
       yamlTouched = false; mode = to;
       [...tabs.children].forEach((b, i) => b.classList.toggle('on', (i === 1) === (to === 'yaml')));
-      nameField.hidden = nameField.disabled = to === 'yaml'; slot.hidden = to === 'yaml'; box.hidden = to !== 'yaml';
+      nameField.hidden = nameField.disabled = to === 'yaml'; slot.hidden = metaBox.hidden = to === 'yaml'; box.hidden = to !== 'yaml';
     };
     d.twice('form', to === 'form' && yamlTouched, 'Voltar ao formulário descarta o que você mudou no YAML. Clique de novo para confirmar.', swap);
   }
@@ -237,7 +238,7 @@ export function openCreate({ ctx, env, ns, kind: k, onDone }) {
     send: (validate) => {
       let yaml = box.value;
       if (mode === 'form') {
-        form?.check?.();
+        form?.check?.(); meta.check();
         if (!el.reportValidity()) return null;
         if (!form) throw new Error('Preencha pela aba YAML.');
         yaml = toYAML(build());

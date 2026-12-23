@@ -13,7 +13,11 @@ const pairs = (rows) => opt(Object.fromEntries((rows ?? []).filter((r) => r.k.tr
 const base64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 
 const KV = [{ k: 'k', ph: 'nome', req: true }, { k: 'v', ph: 'valor' }];
-const LABELS = { k: 'labels', label: 'Labels', type: 'rows', cols: KV, more: true };
+/** Valem para qualquer tipo, com ou sem formulário próprio. */
+export const META = [
+  { k: 'labels', label: 'Labels', type: 'rows', cols: KV, hint: 'Identificam e agrupam. Podem ser usadas em buscas e seletores.' },
+  { k: 'annotations', label: 'Annotations', type: 'rows', cols: [{ ...KV[0], ph: 'exemplo.com/nome' }, { ...KV[1], type: 'area' }], hint: 'Informações e ajustes lidos por ferramentas, como o controlador de Ingress.' },
+];
 const selector = (hint) => ({ k: 'selector', label: 'Labels dos pods', type: 'rows', cols: KV, start: 1, hint });
 const TARGETS = ['Deployment', 'StatefulSet'];
 
@@ -175,14 +179,14 @@ const FORMS = {
 };
 
 /** Formulário próprio do tipo, ou null para usar o esquema do cluster. */
-export const formFor = (k) => { const f = FORMS[k.kind]; return f?.gv === k.gv ? { ...f, fields: [...f.fields, LABELS] } : null; };
+export const formFor = (k) => { const f = FORMS[k.kind]; return f?.gv === k.gv ? f : null; };
 
 /** Manifesto completo a partir do nome, namespace e valores do formulário. */
 export function manifest(k, { name, ns, values = {}, body }) {
   const f = body ? null : formFor(k);
   return {
     apiVersion: k.gv, kind: k.kind,
-    metadata: obj({ name, namespace: k.namespaced ? on(ns) : undefined, labels: opt({ ...pairs(values.labels), ...(f?.appLabel && !pairs(values.labels)?.app && name ? { app: name } : {}) }) }),
+    metadata: obj({ name, namespace: k.namespaced ? on(ns) : undefined, labels: opt({ ...pairs(values.labels), ...(f?.appLabel && !pairs(values.labels)?.app && name ? { app: name } : {}) }), annotations: pairs(values.annotations) }),
     ...(body ?? f?.build(name, values, ns) ?? {}),
   };
 }
