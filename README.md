@@ -22,24 +22,29 @@ O build do Mac precisa das ferramentas de linha de comando do Xcode. O do Ubuntu
 
 | Para gerar | Rode em |
 | --- | --- |
-| macOS | Mac, ou GitHub Actions (não precisa ter um Mac) |
+| macOS | Mac, ou GitHub ao publicar uma release (não precisa ter um Mac) |
 | Ubuntu | Mac ou Linux |
 | Windows | Mac ou Windows |
 
 O build do Windows usa o [.NET SDK](https://dotnet.microsoft.com/download) 10. No Mac, se ele não estiver instalado, o script baixa o oficial para `.cache/` (cerca de 230 MB) e confere o checksum; nada é instalado no sistema. O build do macOS gera para o chip do Mac em que roda; o do GitHub gera para Apple e Intel.
 
-### Pelo GitHub Actions
+### Publicar uma release
 
-`.github/workflows/build.yml` testa e gera os apps nos runners do GitHub a cada push na `main`, em pull requests ou pelo botão **Run workflow** da aba Actions. Baixe em **Actions > a execução > Artifacts**; ficam lá pelo prazo de retenção do repositório.
+`.github/workflows/release.yml` roda somente quando uma release é publicada no GitHub. Push e pull request não disparam nada.
 
-| Artefato | Para |
+1. Envie o código para o GitHub.
+2. Abra **Releases > Draft a new release**, crie uma tag como `v1.0.0` e clique em **Publish release**. Pelo terminal: `gh release create v1.0.0 --generate-notes`.
+3. O fluxo testa, gera e confere os apps. Quando os três sistemas passam, os arquivos aparecem na própria release, para download:
+
+| Arquivo | Para |
 | --- | --- |
-| `kubepainel-mac-apple-silicon` | Mac com chip M1 ou mais novo |
-| `kubepainel-mac-intel` | Mac com Intel |
-| `kubepainel-ubuntu-amd64` | Ubuntu 22.04+ |
-| `kubepainel-windows-x64` | Windows 10 e 11 |
+| `Kubepainel-<versão>-mac-apple-silicon.zip` | Mac com chip M1 ou mais novo |
+| `Kubepainel-<versão>-mac-intel.zip` | Mac com Intel |
+| `kubepainel_<versão>_amd64.deb` | Ubuntu 22.04+ |
+| `Kubepainel-<versão>-windows-x64.zip` | Windows 10 e 11 |
+| `SHA256SUMS.txt` | conferir os arquivos baixados |
 
-O GitHub entrega cada artefato dentro de um `.zip`; os do Mac e do Windows têm outro `.zip` dentro.
+A versão dos apps é a da tag, que precisa ter o formato `v1.0.0`; a do `package.json` só vale para os builds locais. Se algo falhar, a release fica sem arquivos: veja o motivo em **Actions** e use **Re-run failed jobs**, ou corrija o código e publique outra. Em repositório privado, só quem tem acesso a ele consegue baixar.
 
 ### macOS
 
@@ -214,7 +219,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `macos/` | janela em Swift, ícone e build do `.app` |
 | `linux/` | janela em Python/GTK e build do `.deb` |
 | `windows/` | janela em C#/WebView2, ícone e build do `.zip` |
-| `.github/workflows/` | testes e builds no GitHub |
+| `.github/workflows/` | testes, builds e publicação da release no GitHub |
 | `test/` | testes |
 
 Arquivos novos em `lib/` e `public/` entram nos apps sozinhos. Um arquivo novo na raiz precisa ser incluído em `macos/build.sh`, `linux/build.mjs` e `windows/build.mjs`.
