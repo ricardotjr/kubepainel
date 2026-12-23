@@ -8,16 +8,32 @@ Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo
 npm run build
 ```
 
-Os dois saem em `dist/`:
+Isso gera macOS e Ubuntu; o do Windows é à parte. Todos saem em `dist/`:
 
 | Sistema | Arquivo | Só este |
 | --- | --- | --- |
 | macOS 14.5+ | `Kubepainel.app` | `npm run build:mac` |
 | Ubuntu 22.04+ (amd64) | `kubepainel_<versão>_amd64.deb` | `npm run build:linux` |
+| Windows 10 e 11 (x64) | `Kubepainel-<versão>-windows-x64.zip` | `npm run build:windows` |
 
-O Node vai embutido nos dois; o `kubectl` precisa estar instalado na máquina. Depois de mudar o código, gere de novo.
+O Node vai embutido em todos; o `kubectl` precisa estar instalado na máquina. Depois de mudar o código, gere de novo.
 
 O build do Mac precisa das ferramentas de linha de comando do Xcode. O do Ubuntu roda no Mac ou no Linux e baixa o Node oficial na primeira vez, conferindo o checksum. Para máquinas ARM: `npm run build:linux:arm64`.
+
+O do Windows precisa do [.NET SDK](https://dotnet.microsoft.com/download) 10 e roda no Windows ou no macOS.
+
+### Pelo GitHub Actions
+
+`.github/workflows/build.yml` testa e gera os apps nos runners do GitHub a cada push na `main`, em pull requests ou pelo botão **Run workflow** da aba Actions. Baixe em **Actions > a execução > Artifacts**; ficam lá pelo prazo de retenção do repositório.
+
+| Artefato | Para |
+| --- | --- |
+| `kubepainel-mac-apple-silicon` | Mac com chip M1 ou mais novo |
+| `kubepainel-mac-intel` | Mac com Intel |
+| `kubepainel-ubuntu-amd64` | Ubuntu 22.04+ |
+| `kubepainel-windows-x64` | Windows 10 e 11 |
+
+O GitHub entrega cada artefato dentro de um `.zip`; os do Mac e do Windows têm outro `.zip` dentro.
 
 ### macOS
 
@@ -25,7 +41,13 @@ Arraste `Kubepainel.app` para Aplicativos e abra com dois cliques.
 
 - Fechar a janela mantém os port-forwards; clicar no ícone do Dock reabre. `Cmd+Q` encerra tudo.
 - Erros do servidor ficam em `~/Library/Logs/Kubepainel.log`.
-- O app vale para o tipo de processador em que foi gerado e não é assinado pela Apple. Em outro Mac, gere de novo lá.
+- O app vale para o tipo de processador em que foi gerado e não é assinado pela Apple. Baixado da internet (inclusive do GitHub), o macOS bloqueia a abertura. Se confia na origem, libere uma vez:
+
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/Kubepainel.app
+  ```
+
+  Para distribuir sem esse passo é preciso uma conta paga de desenvolvedor da Apple, para assinar e notarizar o app no workflow.
 
 ### Ubuntu
 
@@ -38,6 +60,16 @@ O `--reinstall` garante a troca quando o pacote novo tem a mesma versão do inst
 - Fechar a janela encerra tudo. Se houver port-forward aberto, o app pergunta se deve continuar em segundo plano; abrir de novo pelo menu traz a janela de volta.
 - Atalhos: `Ctrl+R` recarrega, `Ctrl` com `+`, `-` e `0` ajusta o zoom, `Ctrl+Q` encerra.
 - Erros do servidor ficam em `~/.cache/kubepainel/servidor.log`.
+
+### Windows
+
+Extraia o zip inteiro e abra `Kubepainel.exe`; ele precisa dos arquivos que estão ao lado.
+
+- O app não é assinado, então o SmartScreen pode avisar na primeira vez: **Mais informações > Executar assim mesmo**.
+- Usa o WebView2 da Microsoft, que já vem no Windows 11 e em quase todo Windows 10. Se faltar, o app oferece o download.
+- Os kubeconfigs ficam em `%USERPROFILE%\.kube`.
+- Fechar a janela com port-forward ou alteração pendente pergunta se deve continuar em segundo plano; abrir o app de novo traz a janela de volta.
+- Erros do servidor ficam em `%LOCALAPPDATA%\Kubepainel\servidor.log`.
 
 ## Rodar pelo terminal
 
@@ -121,7 +153,7 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 | Variável | Uso |
 | --- | --- |
 | `PORT` | porta do painel (padrão 7070) |
-| `KUBEPAINEL_PATHS` | outros caminhos de kubeconfig, separados por `:`; aceita `*` |
+| `KUBEPAINEL_PATHS` | outros caminhos de kubeconfig, separados por `:` (no Windows, `;`); aceita `*` |
 
 ## Desenvolvimento
 
@@ -136,6 +168,7 @@ Não há `npm install`: o projeto não tem dependências.
 | `npm run build:mac` | gera só `dist/Kubepainel.app` |
 | `npm run build:linux` | gera só `dist/kubepainel_<versão>_amd64.deb` |
 | `npm run build:linux:arm64` | gera `dist/kubepainel_<versão>_arm64.deb` |
+| `npm run build:windows` | gera `dist/Kubepainel-<versão>-windows-x64.zip` |
 
 ### Fazer uma mudança e gerar os apps
 
@@ -167,8 +200,10 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `public/ui.js`, `public/style.css` | peças de interface e estilo |
 | `macos/` | janela em Swift, ícone e build do `.app` |
 | `linux/` | janela em Python/GTK e build do `.deb` |
+| `windows/` | janela em C#/WebView2, ícone e build do `.zip` |
+| `.github/workflows/` | testes e builds no GitHub |
 | `test/` | testes |
 
-Arquivos novos em `lib/` e `public/` entram nos apps sozinhos. Um arquivo novo na raiz precisa ser incluído em `macos/build.sh` e `linux/build.mjs`.
+Arquivos novos em `lib/` e `public/` entram nos apps sozinhos. Um arquivo novo na raiz precisa ser incluído em `macos/build.sh`, `linux/build.mjs` e `windows/build.mjs`.
 
-Para atualizar o Node embutido: no Mac, o build usa o Node instalado (do nvm ou de nodejs.org; o do Homebrew não serve). No Ubuntu, mude `NODE` e os checksums em `linux/build.mjs`.
+Para atualizar o Node embutido: no Mac, o build usa o Node instalado (do nvm ou de nodejs.org; o do Homebrew não serve). No Ubuntu e no Windows, mude `NODE` e os checksums em `linux/build.mjs` e `windows/build.mjs`. No GitHub, mude `node-version` no workflow.

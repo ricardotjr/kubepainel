@@ -1,0 +1,95 @@
+# Testa e gera os apps de macOS, Ubuntu e Windows. Baixe em Actions > execução > Artifacts.
+name: Apps
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # botão "Run workflow"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, chip: apple-silicon }
+          - { runner: macos-15-intel, chip: intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7 # este é o Node que vai dentro do app
+        with: { node-version: 24.14.0 }
+      - run: command -v kubectl || brew install kubernetes-cli
+      - run: npm test
+      - run: npm run build:mac
+      - name: Conferir o app gerado
+        run: node test/smoke.mjs dist/Kubepainel.app/Contents/Helpers/node dist/Kubepainel.app/Contents/Resources/server/server.mjs
+      # O zip do ditto preserva a permissão de executar e a assinatura, que o artefato do GitHub perderia.
+      - run: ditto -c -k --keepParent dist/Kubepainel.app "dist/Kubepainel-$(node -p 'require("./package.json").version')-mac-${{ matrix.chip }}.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kubepainel-mac-${{ matrix.chip }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  ubuntu:
+    runs-on: ubuntu-22.04 # a versão mínima suportada
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.14.0 }
+      - run: npm test
+      - run: npm run build:linux
+      - name: Instalar e conferir o pacote gerado
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy ./dist/kubepainel_*_amd64.deb
+          node test/smoke.mjs /usr/lib/kubepainel/node /usr/lib/kubepainel/server/server.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kubepainel-ubuntu-amd64
+          path: dist/*.deb
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.14.0 }
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+      - shell: bash
+        run: command -v kubectl || choco install kubernetes-cli -y --no-progress
+      - run: npm test
+      - run: npm run build:windows
+      - name: Conferir o servidor do app gerado
+        run: node test/smoke.mjs dist/windows/Kubepainel/node.exe dist/windows/Kubepainel/server/server.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kubepainel-windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
+      # Depois do upload: se só a janela falhar, o app continua disponível para investigar.
+      - name: Abrir a janela e conferir se a tela carrega
+        shell: pwsh
+        run: |
+          $env:KUBEPAINEL_SMOKE = "$env:RUNNER_TEMP\janela.txt"
+          $p = Start-Process dist\windows\Kubepainel\Kubepainel.exe -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'A janela não respondeu em 90 s' }
+          $r = Get-Content $env:KUBEPAINEL_SMOKE
+          Write-Host $r
+          if ($r -ne 'ok') { Get-Content "$env:LOCALAPPDATA\Kubepainel\servidor.log" -ErrorAction SilentlyContinue; exit 1 }
