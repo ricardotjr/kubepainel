@@ -113,6 +113,7 @@ O painel usa o `kubectl` que já estiver na máquina. Se não encontrar nenhum, 
 | Windows | `%LOCALAPPDATA%\Programs\kubectl\kubectl.exe` |
 
 - Para usá-lo também no terminal, essa pasta precisa estar no PATH. O painel não mexe no PATH.
+- Em redes de empresa que inspecionam as conexões (Netskope, Zscaler e parecidos), vale o certificado que a empresa instalou no sistema. Pelo terminal, isso pede Node 22.19+ ou 24.5+. O mesmo serve para os agentes de IA.
 - Sem acesso a dl.k8s.io, a tela mostra o motivo e o comando para instalar por conta própria.
 - Desinstalar o app não remove o `kubectl`. Para remover, apague o arquivo.
 - Kubeconfigs que usam um programa de login (como `kubelogin`, `aws` ou `gke-gcloud-auth-plugin`) continuam precisando dele instalado.
@@ -290,6 +291,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/incidents.mjs`, `lib/events.mjs` | leitura do cluster para a tela Incidentes e formato dos eventos |
 | `lib/diagnose.mjs`, `lib/timeline.mjs` | regras do diagnóstico e linha do tempo |
 | `lib/ai.mjs`, `lib/prompts.mjs` | provedores de IA, formato de cada API e instruções dadas aos agentes |
+| `lib/certs.mjs` | certificados aceitos nas conexões para fora |
 | `lib/agents.mjs` | cadastro dos agentes e guarda das chaves |
 | `lib/forwards.mjs` | port-forwards |
 | `lib/write.mjs` | criação, edição e ocultação de Secrets |

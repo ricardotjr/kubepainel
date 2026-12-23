@@ -1,11 +1,12 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { X509Certificate, createHash } from 'node:crypto';
 import http from 'node:http';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import tls from 'node:tls';
 import { RELEASE, install } from '../lib/kubectl.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'kp-kubectl-')), WIN = process.platform === 'win32', NAME = WIN ? 'kubectl.exe' : 'kubectl';
@@ -45,6 +46,14 @@ test('falhas dizem o motivo e não deixam sobra', async () => {
   await assert.rejects(install({ release: { ...release(), base: 'http://nao-existe.invalid' }, dir }), /não achei o endereço/);
   await assert.rejects(install({ release: { ...release(), files: {} }, dir }), /Não há kubectl oficial/);
   assert.deepEqual(files(dir), []);
+});
+test('certificado: aceita os do sistema além dos embutidos, e explica quando não reconhece', async (t) => {
+  if (tls.setDefaultCACertificates) {
+    const ids = (from) => tls.getCACertificates(from).map((c) => new X509Certificate(c).fingerprint256), now = new Set(ids('default'));
+    for (const from of ['bundled', 'system']) assert.deepEqual(ids(from).filter((id) => !now.has(id)), [], from);
+  }
+  t.mock.method(globalThis, 'fetch', async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'SELF_SIGNED_CERT_IN_CHAIN' } }); });
+  await assert.rejects(install({ release: release(), dir: fresh() }), /não reconhece o certificado/);
 });
 test('não troca um arquivo que já está lá', async () => {
   reply = whole; const dir = fresh(); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, NAME), 'meu');
