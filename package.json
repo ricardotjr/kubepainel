@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node server.mjs",
+    "dev": "node --watch-path=server.mjs --watch-path=lib server.mjs",
     "test": "node --test test/*.test.mjs",
     "build": "npm run build:mac && npm run build:linux",
     "build:mac": "macos/build.sh",

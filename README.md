@@ -1,0 +1,135 @@
+# kubepainel
+
+Painel local para consultar clusters Kubernetes pelo navegador. Usa os mesmos kubeconfigs do kubie e o `kubectl` já instalado. Não tem dependências npm.
+
+## Gerar os apps
+
+```bash
+npm run build
+```
+
+Os dois saem em `dist/`:
+
+| Sistema | Arquivo | Só este |
+| --- | --- | --- |
+| macOS 14.5+ | `Kubepainel.app` | `npm run build:mac` |
+| Ubuntu 22.04+ (amd64) | `kubepainel_<versão>_amd64.deb` | `npm run build:linux` |
+
+O Node vai embutido nos dois; o `kubectl` precisa estar instalado na máquina. Depois de mudar o código, gere de novo.
+
+O build do Mac precisa das ferramentas de linha de comando do Xcode. O do Ubuntu roda no Mac ou no Linux e baixa o Node oficial na primeira vez, conferindo o checksum. Para máquinas ARM: `npm run build:linux:arm64`.
+
+### macOS
+
+Arraste `Kubepainel.app` para Aplicativos e abra com dois cliques.
+
+- Fechar a janela mantém os port-forwards; clicar no ícone do Dock reabre. `Cmd+Q` encerra tudo.
+- Erros do servidor ficam em `~/Library/Logs/Kubepainel.log`.
+- O app vale para o tipo de processador em que foi gerado e não é assinado pela Apple. Em outro Mac, gere de novo lá.
+
+### Ubuntu
+
+```bash
+sudo apt install ./kubepainel_0.1.0_amd64.deb
+```
+
+Depois, abra "Kubepainel" pelo menu de aplicativos. Para remover: `sudo apt remove kubepainel`.
+
+- Fechar a janela encerra tudo. Se houver port-forward aberto, o app pergunta se deve continuar em segundo plano; abrir de novo pelo menu traz a janela de volta.
+- Atalhos: `Ctrl+R` recarrega, `Ctrl` com `+`, `-` e `0` ajusta o zoom, `Ctrl+Q` encerra.
+- Erros do servidor ficam em `~/.cache/kubepainel/servidor.log`.
+
+## Rodar pelo terminal
+
+```bash
+npm start
+```
+
+Abra http://localhost:7070. Requer Node 22+ e `kubectl` no PATH. `Ctrl+C` encerra o painel e todos os port-forwards.
+
+## Contextos
+
+O painel lê `~/.kube/config`, `~/.kube/*.yaml`, `~/.kube/configs/` e `~/.kube/kubie/` (`.yml` ou `.yaml`). Copie um arquivo novo para lá e ele aparece ao abrir a lista de contextos.
+
+A etiqueta (dev, pré-produção, produção) vem do nome do contexto e do arquivo. Clusters de produção ganham uma faixa vermelha no topo.
+
+No seletor de namespace, a estrela `☆` define o padrão daquele contexto. Essa escolha fica salva no navegador.
+
+## Filtro de logs
+
+Os termos se somam. Campos são lidos de logs em JSON ou `chave=valor`.
+
+| Filtro | Significado |
+| --- | --- |
+| `level=error,warn` | um dos valores |
+| `status>=500` | comparação numérica |
+| `path~^/api` | expressão regular |
+| `user.id=*` | o campo existe |
+| `level!=info` | diferente |
+| `pod=api-123` | só um pod (também `container=`) |
+| `"tempo esgotado"` | texto em qualquer parte da linha |
+| `-healthz` | esconde linhas com o texto |
+
+O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para olhar mais para trás, aumente a quantidade inicial. A tela desenha as 2.000 últimas linhas que passam no filtro; "Baixar" salva todas as que passam.
+
+## Segurança
+
+- Só consulta: o acesso ao cluster passa por um `kubectl proxy` que recusa POST, PUT, PATCH e DELETE. A exceção é o port-forward, aberto quando você pede.
+- Atende somente em `127.0.0.1` e recusa pedidos vindos de outros sites.
+- Valores de Secret ficam ocultos no manifesto até você clicar em "Revelar valores".
+
+## Configuração
+
+| Variável | Uso |
+| --- | --- |
+| `PORT` | porta do painel (padrão 7070) |
+| `KUBEPAINEL_PATHS` | outros caminhos de kubeconfig, separados por `:`; aceita `*` |
+
+## Desenvolvimento
+
+Não há `npm install`: o projeto não tem dependências.
+
+| Comando | O que faz |
+| --- | --- |
+| `npm start` | roda o painel em http://localhost:7070 |
+| `npm run dev` | igual, e reinicia o servidor quando `server.mjs` ou `lib/` mudam |
+| `npm test` | roda os testes (precisa do `kubectl`, mas não de um cluster) |
+| `npm run build` | gera o app do macOS e o pacote do Ubuntu amd64 |
+| `npm run build:mac` | gera só `dist/Kubepainel.app` |
+| `npm run build:linux` | gera só `dist/kubepainel_<versão>_amd64.deb` |
+| `npm run build:linux:arm64` | gera `dist/kubepainel_<versão>_arm64.deb` |
+
+### Fazer uma mudança e gerar os apps
+
+1. Rode `npm run dev` e abra http://localhost:7070. Mudanças em `public/` aparecem ao recarregar a página. O reinício do servidor encerra os port-forwards abertos.
+2. Rode `npm test`.
+3. Suba a versão, para o Ubuntu reconhecer o pacote como atualização:
+
+   ```bash
+   npm version patch --no-git-tag-version
+   ```
+
+4. Rode `npm run build` e instale o que saiu em `dist/`. No Mac, encerre o app aberto com `Cmd+Q` antes de substituir.
+
+O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run dev`.
+
+### Onde fica cada coisa
+
+| Caminho | Conteúdo |
+| --- | --- |
+| `server.mjs` | rotas HTTP, validação e proteções |
+| `lib/contexts.mjs` | leitura dos kubeconfigs e etiqueta de ambiente |
+| `lib/cluster.mjs` | acesso à API do cluster pelo `kubectl proxy` |
+| `lib/logs.mjs` | logs ao vivo por pod ou workload |
+| `lib/forwards.mjs` | port-forwards |
+| `lib/kubectl.mjs`, `lib/yaml.mjs` | execução do kubectl e geração de YAML |
+| `public/app.js` | telas de contexto, lista e detalhe |
+| `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |
+| `public/ui.js`, `public/style.css` | peças de interface e estilo |
+| `macos/` | janela em Swift, ícone e build do `.app` |
+| `linux/` | janela em Python/GTK e build do `.deb` |
+| `test/` | testes |
+
+Arquivos novos em `lib/` e `public/` entram nos apps sozinhos. Um arquivo novo na raiz precisa ser incluído em `macos/build.sh` e `linux/build.mjs`.
+
+Para atualizar o Node embutido: no Mac, o build usa o Node instalado (do nvm ou de nodejs.org; o do Homebrew não serve). No Ubuntu, mude `NODE` e os checksums em `linux/build.mjs`.
