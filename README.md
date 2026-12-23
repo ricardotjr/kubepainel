@@ -22,7 +22,7 @@ O build do Mac precisa das ferramentas de linha de comando do Xcode. O do Ubuntu
 
 | Para gerar | Rode em |
 | --- | --- |
-| macOS | Mac, ou GitHub ao publicar uma release (não precisa ter um Mac) |
+| macOS | Mac, ou GitHub ao rodar o fluxo de release (não precisa ter um Mac) |
 | Ubuntu | Mac ou Linux |
 | Windows | Mac ou Windows |
 
@@ -30,11 +30,12 @@ O build do Windows usa o [.NET SDK](https://dotnet.microsoft.com/download) 10. N
 
 ### Publicar uma release
 
-`.github/workflows/release.yml` roda somente quando uma release é publicada no GitHub. Push e pull request não disparam nada.
+Nenhum push gera build. A publicação só começa quando alguém com acesso de escrita ao repositório a aciona:
 
-1. Envie o código para o GitHub.
-2. Abra **Releases > Draft a new release**, crie uma tag como `v1.0.0` e clique em **Publish release**. Pelo terminal: `gh release create v1.0.0 --generate-notes`.
-3. O fluxo testa, gera e confere os apps. Quando os três sistemas passam, os arquivos aparecem na própria release, para download:
+1. Envie o código para a `main`.
+2. No GitHub, abra **Actions > Release > Run workflow**, informe a versão (como `1.0.0`) e confirme.
+3. O changelog aparece logo no resumo da execução. Os apps são testados, gerados e conferidos nos três sistemas; se algo não servir, cancele a execução e nada é publicado.
+4. Se tudo passar, o fluxo cria a tag e a release com o changelog e os arquivos para download:
 
 | Arquivo | Para |
 | --- | --- |
@@ -44,7 +45,19 @@ O build do Windows usa o [.NET SDK](https://dotnet.microsoft.com/download) 10. N
 | `Kubepainel-<versão>-windows-x64.zip` | Windows 10 e 11 |
 | `SHA256SUMS.txt` | conferir os arquivos baixados |
 
-A versão dos apps é a da tag, que precisa ter o formato `v1.0.0`; a do `package.json` só vale para os builds locais. Se algo falhar, a release fica sem arquivos: veja o motivo em **Actions** e use **Re-run failed jobs**, ou corrija o código e publique outra. Em repositório privado, só quem tem acesso a ele consegue baixar.
+A versão informada vai dentro dos apps e precisa ser maior que a última; a do `package.json` só vale para os builds locais. Se algo falhar, nenhuma release é criada: veja o motivo na execução e use **Re-run failed jobs**, ou corrija o código e rode de novo. Em repositório privado, só quem tem acesso a ele consegue baixar.
+
+### Changelog
+
+Sai dos commits feitos desde a última release (`.github/changelog.mjs`). Para ver como vai ficar antes de publicar:
+
+```bash
+npm run --silent changelog -- 1.0.0
+```
+
+O começo do título do commit define a seção: `feat` (Novidades), `fix` (Correções), `sec` (Segurança), `perf` (Desempenho), `build` e `ci` (Apps e publicação), `docs`, `refactor`, `test` e `chore`. Um `!` antes dos dois-pontos, como em `feat!: …`, destaca a mudança em "Exige atenção ao atualizar". A descrição do commit vira os detalhes, então escreva nela o que mudou para quem usa, um tópico por linha com `- `.
+
+Para detalhar um commit já enviado sem descrição, use `.github/changelog-detalhes.json`.
 
 ### macOS
 
@@ -185,6 +198,7 @@ Não há `npm install`: o projeto não tem dependências.
 | `npm run build:linux` | gera só `dist/kubepainel_<versão>_amd64.deb` |
 | `npm run build:linux:arm64` | gera `dist/kubepainel_<versão>_arm64.deb` |
 | `npm run build:windows` | gera `dist/Kubepainel-<versão>-windows-x64.zip` |
+| `npm run --silent changelog -- 1.0.0` | mostra o changelog da próxima release |
 
 ### Fazer uma mudança e gerar os apps
 
@@ -219,7 +233,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `macos/` | janela em Swift, ícone e build do `.app` |
 | `linux/` | janela em Python/GTK e build do `.deb` |
 | `windows/` | janela em C#/WebView2, ícone e build do `.zip` |
-| `.github/workflows/` | testes, builds e publicação da release no GitHub |
+| `.github/workflows/` | testes, builds, changelog e publicação da release no GitHub |
 | `test/` | testes |
 
 Arquivos novos em `lib/` e `public/` entram nos apps sozinhos. Um arquivo novo na raiz precisa ser incluído em `macos/build.sh`, `linux/build.mjs` e `windows/build.mjs`.

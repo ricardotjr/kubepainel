@@ -1,34 +1,60 @@
-# Só roda quando uma release é publicada: testa, gera os apps e os anexa à própria release para download.
+# Só roda quando alguém clica em Actions > Release > Run workflow e informa a versão. Nenhum push dispara nada.
+# Testa e gera os apps, monta o changelog e, se tudo passar, cria a tag e a release já com os arquivos para download.
 name: Release
+run-name: Release ${{ inputs.versao }}
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: Versão da release, como 1.0.0
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
 
 jobs:
-  versao: # a versão dos apps é a tag da release
+  preparar:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      numero: ${{ steps.tag.outputs.numero }}
+      versao: ${{ steps.versao.outputs.numero }}
     steps:
-      - id: tag
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 } # o changelog precisa do histórico e das tags
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24.24.0 }
+      - name: Conferir a versão
+        id: versao
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          VERSAO: ${{ inputs.versao }}
         run: |
-          if [[ ! "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::A tag \"$TAG\" não serve de versão. Crie a release com uma tag como v1.0.0."
-            exit 1
-          fi
-          echo "numero=${TAG#v}" >> "$GITHUB_OUTPUT"
+          parar() { echo "::error::$1"; exit 1; }
+          v="${VERSAO#v}"
+          [[ "$v" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || parar "\"$VERSAO\" não serve de versão. Use o formato 1.0.0."
+          [ "$GITHUB_REF" = refs/heads/main ] || parar "Rode a partir da branch main."
+          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then parar "A versão v$v já existe. Escolha a próxima."; fi
+          ultima="$(git tag --list 'v[0-9]*' | sort -V | tail -1)"
+          if [ -n "$ultima" ] && [ "$(printf '%s\n' "$ultima" "v$v" | sort -V | tail -1)" != "v$v" ]; then parar "A última versão é $ultima. Escolha uma maior."; fi
+          echo "numero=$v" >> "$GITHUB_OUTPUT"
+      - name: Montar o changelog
+        env:
+          VERSAO: ${{ steps.versao.outputs.numero }}
+        run: |
+          node .github/changelog.mjs "$VERSAO" > changelog.md
+          cat changelog.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: changelog
+          path: changelog.md
+          if-no-files-found: error
+          retention-days: 7
 
   mac:
-    needs: versao
+    needs: preparar
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +68,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24.24.0 }
-      - run: npm pkg set "version=${{ needs.versao.outputs.numero }}"
+      - run: npm pkg set "version=${{ needs.preparar.outputs.versao }}"
       - run: command -v kubectl || brew install kubernetes-cli
       - run: npm test
       - run: npm run build:mac
@@ -58,7 +84,7 @@ jobs:
           retention-days: 7 # os arquivos de verdade ficam na release
 
   ubuntu:
-    needs: versao
+    needs: preparar
     runs-on: ubuntu-22.04 # a versão mínima suportada
     timeout-minutes: 20
     steps:
@@ -66,7 +92,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24.24.0 }
-      - run: npm pkg set "version=${{ needs.versao.outputs.numero }}"
+      - run: npm pkg set "version=${{ needs.preparar.outputs.versao }}"
       - run: npm test
       - run: npm run build:linux
       - name: Instalar e conferir o pacote gerado
@@ -82,7 +108,7 @@ jobs:
           retention-days: 7 # os arquivos de verdade ficam na release
 
   windows:
-    needs: versao
+    needs: preparar
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -90,7 +116,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24.24.0 }
-      - run: npm pkg set "version=${{ needs.versao.outputs.numero }}"
+      - run: npm pkg set "version=${{ needs.preparar.outputs.versao }}"
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with: { dotnet-version: 10.0.x }
       - shell: bash
@@ -117,21 +143,25 @@ jobs:
           if ($r -ne 'ok') { Get-Content "$env:LOCALAPPDATA\Kubepainel\servidor.log" -ErrorAction SilentlyContinue; exit 1 }
 
   publicar: # só com os três sistemas gerados e conferidos
-    needs: [mac, ubuntu, windows]
+    needs: [preparar, mac, ubuntu, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write # para anexar arquivos à release
+      contents: write # para criar a tag e a release
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: apps, merge-multiple: true }
-      - name: Anexar os apps à release
+        with: { pattern: kubepainel-*, path: apps, merge-multiple: true }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: changelog, path: . }
+      - name: Criar a release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: v${{ needs.preparar.outputs.versao }}
         run: |
           cd apps
+          n="$(ls | wc -l)"
+          if [ "$n" -ne 4 ]; then echo "::error::Esperava 4 apps e encontrei $n."; exit 1; fi
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          gh release upload "$TAG" * --clobber
+          gh release create "$TAG" * --target "$GITHUB_SHA" --title "Kubepainel $TAG" --notes-file ../changelog.md --latest

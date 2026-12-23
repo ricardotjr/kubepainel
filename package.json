@@ -14,6 +14,7 @@
     "build:mac": "macos/build.sh",
     "build:linux": "node linux/build.mjs amd64",
     "build:linux:arm64": "node linux/build.mjs arm64",
-    "build:windows": "node windows/build.mjs"
+    "build:windows": "node windows/build.mjs",
+    "changelog": "node .github/changelog.mjs"
   }
 }
