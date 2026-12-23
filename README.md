@@ -173,6 +173,8 @@ Um ou mais agentes de IA podem opinar sobre um incidente. Sem nenhum agente ativ
 | Outros serviços | OpenRouter, Mistral, Groq, DeepSeek, xAI (Grok) |
 | Neste computador | Ollama, LM Studio |
 
+Na primeira chave, o painel pede para criar a **senha mestra** do cofre. Depois, pede essa senha uma vez a cada abertura do painel, quando uma chave for usada.
+
 A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pro não servem.
 
 **Analisar:** use **Analisar com IA** em um problema, ou **Analisar tudo com IA** no alto da lista. Marque quem vai responder, confira o texto e envie. As respostas aparecem lado a lado e, com duas ou mais, um dos agentes pode compará-las. Elas somem ao recarregar a página.
@@ -242,7 +244,10 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 - Um port-forward aberto atende qualquer programa deste computador, como no `kubectl port-forward`. Encerre o que não estiver usando.
 - Alterações em memória ficam só no processo do servidor, nunca em disco. Nos detalhes, valores de Secret aparecem ocultos.
 - A tela Incidentes lê só os metadados de ConfigMaps e Secrets; os valores nem saem do cluster.
-- Chaves de IA ficam em um arquivo que só o seu usuário lê (`~/.config/kubepainel/agentes.json`; no Windows, `%APPDATA%\Kubepainel\agentes.json`), sem criptografia. Elas não voltam para a tela, não aparecem em mensagens de erro e só vão para o endereço cadastrado; se ele mudar, a chave é pedida de novo. Para não gravar a chave, use uma variável de ambiente.
+- Chaves de IA ficam no cofre do kubepainel, `cofre.json`, na pasta do cadastro (`~/.config/kubepainel`; no Windows, `%APPDATA%\Kubepainel`). Só a senha mestra abre esse arquivo. Ela não é gravada: quem copiar a pasta, ou um backup dela, não lê as chaves. Esquecer a senha significa cadastrar as chaves de novo.
+- O cofre é nosso, e a criptografia é padrão: AES-256-GCM, com a senha passando por scrypt. Cada chave fica presa ao endereço do agente; mudar o endereço no arquivo não a leva para outro serviço.
+- Depois de aberto, o cofre fica assim até você trancar ou fechar o painel. As chaves abertas ficam só na memória.
+- As chaves não voltam para a tela, não aparecem em mensagens de erro e só vão para o endereço cadastrado; se ele mudar, a chave é pedida de novo.
 - As respostas da IA são mostradas como texto puro: nada nelas vira HTML, link ou comando.
 - Valores de Secret não chegam à tela até você clicar no 👁 da linha. O Describe de um Secret mostra só as chaves e o tamanho.
 - Aplicar em produção, ou em um cluster cujo nome não diz o ambiente, pede uma confirmação a mais.
@@ -254,7 +259,7 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 | --- | --- |
 | `PORT` | porta do painel (padrão 7070) |
 | `KUBEPAINEL_PATHS` | outros caminhos de kubeconfig, separados por `:` (no Windows, `;`); aceita `*` |
-| `KUBEPAINEL_CONFIG` | pasta do cadastro dos agentes de IA (padrão `~/.config/kubepainel`) |
+| `KUBEPAINEL_CONFIG` | pasta do cadastro dos agentes de IA e do cofre (padrão `~/.config/kubepainel`) |
 
 ## Desenvolvimento
 
@@ -292,7 +297,9 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/diagnose.mjs`, `lib/timeline.mjs` | regras do diagnóstico e linha do tempo |
 | `lib/ai.mjs`, `lib/prompts.mjs` | provedores de IA, formato de cada API e instruções dadas aos agentes |
 | `lib/certs.mjs` | certificados aceitos nas conexões para fora |
-| `lib/agents.mjs` | cadastro dos agentes e guarda das chaves |
+| `lib/agents.mjs` | cadastro dos agentes de IA |
+| `lib/vault.mjs` | cofre criptografado das chaves de IA |
+| `lib/config.mjs` | pasta e gravação dos arquivos do painel |
 | `lib/forwards.mjs` | port-forwards |
 | `lib/write.mjs` | criação, edição e ocultação de Secrets |
 | `lib/pending.mjs` | alterações em memória: guardar, aplicar e reverter |

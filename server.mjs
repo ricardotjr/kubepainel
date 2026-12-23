@@ -14,6 +14,7 @@ import { stringify } from './lib/json.mjs';
 import * as pending from './lib/pending.mjs';
 import * as agents from './lib/agents.mjs';
 import { PROVIDERS, complete, models } from './lib/ai.mjs';
+import { FILE as VAULT, vault } from './lib/vault.mjs';
 import { PROMPTS } from './lib/prompts.mjs';
 import { decode, describeSecret, isSecret, mask } from './lib/write.mjs';
 import { toYAML } from './public/yaml.js';
@@ -80,7 +81,7 @@ async function kinds(ctx, refresh) {
 
 const GET = {
   '/api/kubectl': () => status(),
-  '/api/ai': () => ({ providers: PROVIDERS, agents: agents.list(), file: agents.FILE }),
+  '/api/ai': () => ({ providers: PROVIDERS, agents: agents.list(), file: agents.FILE, vault: { ...vault.status(), file: VAULT } }),
   '/api/contexts': async () => ({ ...await listContexts(), stale: codeStamp() !== startedWith }),
   '/api/forwards': () => listForwards(),
   '/api/pending': () => pending.list(),
@@ -198,13 +199,14 @@ const POST = {
   '/api/ai/save': (b) => agents.save(b),
   '/api/ai/toggle': (b) => agents.toggle(b.id, b.on),
   '/api/ai/remove': (b) => agents.remove(b.id),
-  '/api/ai/models': (b, gone) => models(agents.draft(b), gone),
-  '/api/ai/test': (b, gone) => complete(agents.draft(b), { system: PROMPTS.testar, text: 'ok?' }, gone),
-  '/api/ai/ask': (b, gone) => {
+  '/api/ai/vault': (b) => agents.safe(b),
+  '/api/ai/models': async (b, gone) => models(await agents.draft(b), gone),
+  '/api/ai/test': async (b, gone) => complete(await agents.draft(b), { system: PROMPTS.testar, text: 'ok?' }, gone),
+  '/api/ai/ask': async (b, gone) => {
     if (!['analisar', 'comparar'].includes(b.mode)) throw bad('Pedido inválido');
     if (typeof b.text !== 'string' || !b.text.trim()) throw bad('Não há nada para enviar');
     if (b.text.length > 200_000) throw bad('O texto é grande demais. Analise um problema por vez.', 413);
-    return complete(agents.use(b.id), { system: PROMPTS[b.mode], text: b.text }, gone);
+    return complete(await agents.use(b.id), { system: PROMPTS[b.mode], text: b.text }, gone);
   },
 };
 

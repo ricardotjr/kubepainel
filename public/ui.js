@@ -40,7 +40,7 @@ function offline(e) {
 }
 async function read(r) {
   const d = await r.json();
-  if (!r.ok) throw new Error(d.error || `Erro ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(d.error || `Erro ${r.status}`), { status: r.status });
   return d;
 }
 

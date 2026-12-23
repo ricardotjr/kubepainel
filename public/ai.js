@@ -3,12 +3,12 @@ import { $, api, copy, h, post, store, toast } from './ui.js';
 import { brief, redact } from './brief.js';
 import { blocks, inline } from './markdown.js';
 
-let agents = [], providers = {}, file = '', changed = () => {};
+let agents = [], providers = {}, file = '', vault = {}, changed = () => {};
 const runs = new Map(); // análises feitas nesta página: chave → elemento já desenhado
 
 /** onChange(): chamado quando a lista de agentes muda. */
 export async function setupAi(onChange) { changed = onChange; await refresh(); changed(); }
-async function refresh() { ({ agents, providers, file } = await api('ai')); }
+async function refresh() { ({ agents, providers, file, vault } = await api('ai')); }
 export const aiReady = () => agents.some((a) => a.on);
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -16,7 +16,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function frame(title, over, body, foot, back) {
   const dlg = $('#dlg'), leave = back ?? (() => dlg.close());
   dlg.replaceChildren(h('div.dhead', null, h('div', null, h('span.dim', null, over), h('h2', null, title)), h('span.grow'), h('button', { type: 'button', ariaLabel: back ? 'Voltar' : 'Fechar', onclick: leave }, back ? '← Voltar' : '✕')), h('div.dbody', null, body), ...foot);
-  dlg.oninput = null; dlg.oncancel = (e) => e.preventDefault();
+  delete dlg.dataset.list; dlg.oninput = null; dlg.oncancel = (e) => e.preventDefault();
   dlg.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) leave(); } };
   dlg.onclose = () => { if (!dlg.open) dlg.replaceChildren(); }; // não deixa chaves na página
   if (!dlg.open) dlg.showModal();
@@ -27,6 +27,59 @@ function status() {
   return { el, say: (text = '', cls = 'error') => { el.className = text ? cls : ''; el.textContent = text; } };
 }
 
+// ---------- cofre das chaves ----------
+/** Faz o pedido. Se ele precisar de uma chave e o cofre estiver trancado, pede a senha e tenta de novo. */
+async function send(path, body, signal) {
+  try { return await post(path, body, signal); } catch (e) {
+    if (e.status !== 423) throw e;
+    await openVault(); signal?.throwIfAborted();
+    return post(path, body, signal);
+  }
+}
+let asking = null; // vários agentes ao mesmo tempo pedem a senha uma vez só
+const openVault = () => (asking ??= refresh().then(() => askPassword(vault.exists ? 'abrir' : 'criar')).finally(() => { asking = null; }));
+const VAULT = {
+  criar: ['Crie a senha do cofre', 'As chaves de API ficam em um arquivo criptografado que só esta senha abre. Ela não é gravada em lugar nenhum: se você esquecer, será preciso cadastrar as chaves de novo.', 'Criar cofre', 'Criando…'],
+  abrir: ['Abra o cofre das chaves', 'Digite a senha mestra. O cofre fica aberto até você trancar ou fechar o painel.', 'Abrir cofre', 'Abrindo…'],
+  trocar: ['Trocar a senha do cofre', 'As chaves guardadas continuam as mesmas.', 'Trocar senha', 'Trocando…'],
+};
+/** Janela da senha mestra. Termina quando o cofre está aberto; fechar sem abrir é um erro. */
+function askPassword(action) {
+  const box = $('#ask'), [title, text, label, busy] = VAULT[action], { el: msg, say } = status(), isNew = action !== 'abrir';
+  const input = (placeholder, autocomplete) => h('input', { type: 'password', required: true, placeholder, ariaLabel: placeholder, autocomplete });
+  const now = action !== 'criar' && input(action === 'trocar' ? 'Senha atual' : 'Senha mestra', 'current-password'), next = isNew && input('Senha nova, com 10 caracteres ou mais', 'new-password'), again = isNew && input('Repita a senha nova', 'new-password');
+  return new Promise((ok, no) => {
+    let done = false;
+    const go = h('button.primary', { type: 'submit' }, label), cancel = h('button', { type: 'button', onclick: () => box.close() }, 'Cancelar');
+    const run = async (body) => { await post('ai/vault', body); await refresh(); changed(); done = true; box.close(); };
+    let sure = false;
+    const forgot = action === 'abrir' && h('button', { type: 'button', onclick: async () => {
+      if (!sure) { sure = true; forgot.textContent = 'Confirmar: apagar o cofre'; say('Isto apaga as chaves guardadas, e não há como desfazer. O cadastro dos agentes continua, e você digita as chaves de novo.', 'note'); return; }
+      try { await post('ai/vault', { action: 'apagar' }); await refresh(); changed(); box.close(); if ($('#dlg').open && $('#dlg').dataset.list) openAgents(); } catch (e) { say(e.message); }
+    } }, 'Esqueci a senha');
+    const form = h('form.vault', { onsubmit: async (e) => {
+      e.preventDefault(); say();
+      if (isNew && next.value !== again.value) { say('As duas senhas novas são diferentes.'); again.focus(); return; }
+      go.disabled = true; go.textContent = busy;
+      try { await run({ action, password: (now || next).value, next: next ? next.value : undefined }); } catch (x) { say(x.message); (now || next).focus(); (now || next).select(); }
+      go.disabled = false; go.textContent = label;
+    } }, h('h2', null, title), h('p', null, text), now, next, again, msg, h('div.dfoot', null, forgot, h('span.grow'), cancel, go));
+    box.replaceChildren(form); box.setAttribute('aria-label', title);
+    box.onclose = () => { box.onclose = null; box.replaceChildren(); if (done) ok(); else no(new Error('O cofre das chaves continua trancado.')); }; // não deixa a senha na página
+    box.showModal(); (now || next).focus();
+  });
+}
+/** Linha do cofre na lista de agentes. */
+function vaultRow(say) {
+  const bare = agents.filter((a) => a.exposed).length;
+  if (!vault.exists && !bare && !agents.some((a) => a.saved || a.lost)) return null; // ninguém usa chave guardada
+  const act = (label, run) => h('button', { type: 'button', onclick: async () => { try { await run(); } catch (e) { say(e.message); return; } openAgents(); } }, label);
+  const ask = (action) => async () => { await askPassword(action).catch(() => {}); };
+  return h('div.agent', null, h('div', null, h('b', null, 'Cofre das chaves'), bare ? h('div.warnc', null, `${plural(bare, 'chave está', 'chaves estão')} em texto aberto no computador. ${vault.exists ? 'Abra' : 'Crie'} o cofre para criptografar.`)
+    : h('div.dim', null, !vault.exists ? 'Ainda não criado' : vault.open ? 'Aberto até você trancar ou fechar o painel' : 'Trancado. A senha é pedida quando uma chave for usada')),
+  ...(!vault.exists ? [act('Criar cofre', ask('criar'))] : vault.open ? [act('Trocar senha', ask('trocar')), act('Trancar', () => post('ai/vault', { action: 'trancar' }))] : [act('Abrir', ask('abrir'))]));
+}
+
 // ---------- cadastro ----------
 export async function openAgents(note) {
   try { await refresh(); } catch (e) { toast(e.message); return; }
@@ -35,19 +88,21 @@ export async function openAgents(note) {
     const act = async (path, body, done) => { try { const r = await post(path, { id: a.id, ...body }); await refresh(); changed(); done?.(r); return true; } catch (e) { say(e.message); return false; } };
     const test = h('button', { type: 'button', onclick: async () => {
       test.disabled = true; test.textContent = 'Testando…'; say();
-      try { say(worked(a.name, await post('ai/test', a)), 'note okc'); } catch (e) { say(`${a.name}: ${e.message}`); }
+      try { say(worked(a.name, await send('ai/test', a)), 'note okc'); } catch (e) { say(`${a.name}: ${e.message}`); }
       test.disabled = false; test.textContent = 'Testar';
     } }, 'Testar');
     let sure = false;
     const drop = h('button', { type: 'button', onclick: () => { if (!sure) { sure = true; drop.textContent = 'Confirmar: remover'; return; } act('ai/remove', {}, () => openAgents()); }, onblur: () => { sure = false; drop.textContent = 'Remover'; } }, 'Remover');
     return h('div.agent', null, h('div', null, h('b', null, a.name), h('div.dim', null, [providers[a.provider].label, a.model].join(' · ')),
-      h('div', { className: a.missing ? 'warnc' : 'dim' }, a.missing ? `A variável ${a.env} não existe onde o kubepainel foi aberto` : `${a.local ? 'Neste computador' : a.host} · ${a.env ? `chave na variável ${a.env}` : a.saved ? 'chave salva' : 'sem chave'}`)),
+      h('div', { className: a.missing || a.exposed || a.lost ? 'warnc' : 'dim' }, a.missing ? `A variável ${a.env} não existe onde o kubepainel foi aberto` : a.lost ? 'Falta a chave. Clique em Editar e digite de novo'
+        : `${a.local ? 'Neste computador' : a.host} · ${a.env ? `chave na variável ${a.env}` : a.exposed ? 'chave em texto aberto' : a.saved ? 'chave no cofre' : 'sem chave'}`)),
     h('label', { title: 'Só os ativos aparecem na análise' }, h('input', { type: 'checkbox', checked: a.on, onchange: async (e) => { const box = e.target, on = box.checked; if (!await act('ai/toggle', { on })) box.checked = !on; } }), 'Ativo'), test, h('button', { type: 'button', onclick: () => form(a) }, 'Editar'), drop);
   };
-  frame('Agentes de IA', 'Opcional, para a tela Incidentes', [
+  const dlg = frame('Agentes de IA', 'Opcional, para a tela Incidentes', [
     h('p.note', null, 'Cadastre um ou mais agentes para ajudar a achar a causa de um incidente. Sem nenhum ativo, o kubepainel funciona igual e nada muda na tela Incidentes.\nNada é enviado sozinho: você vê o texto, escolhe os agentes e manda.'),
-    ...(agents.length ? agents.map(row) : [h('div.empty', null, 'Nenhum agente cadastrado.')])],
-  [msg, h('div.dfoot', null, h('span.dim', null, agents.length > 0 && `Guardado em ${file}`), h('span.grow'), h('button.primary', { type: 'button', onclick: () => form() }, 'Adicionar agente'))]);
+    ...(agents.length ? agents.map(row) : [h('div.empty', null, 'Nenhum agente cadastrado.')]), ...[vaultRow(say)].filter(Boolean)],
+  [msg, h('div.dfoot', null, h('span.dim', null, agents.length > 0 && `Cadastro em ${file}${vault.exists ? `, chaves criptografadas em ${vault.file}` : ''}`), h('span.grow'), h('button.primary', { type: 'button', onclick: () => form() }, 'Adicionar agente'))]);
+  dlg.dataset.list = '1';
   if (note) say(note, 'note okc');
 }
 const worked = (name, r) => `${name} respondeu em ${(r.ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`;
@@ -69,7 +124,7 @@ function form(a) {
     const byEnv = from.value === 'env', p = providers[provider.value];
     key.hidden = byEnv; env.hidden = !byEnv; env.placeholder = p.env ?? 'MINHA_CHAVE';
     keyHint.textContent = byEnv ? 'O kubepainel lê a variável do terminal em que foi aberto. Os apps, abertos pelo ícone, em geral não enxergam essas variáveis.'
-      : `${p.noKey ? 'Normalmente não precisa. ' : ''}Fica em um arquivo que só o seu usuário lê, e só vai para o endereço acima.`;
+      : `${p.noKey ? 'Normalmente não precisa. ' : ''}Fica no cofre do kubepainel, criptografada com a sua senha mestra, e só vai para o endereço acima.`;
   };
   const showModels = () => {
     const words = model.value.toLowerCase().split(/\s+/).filter(Boolean), hit = known.filter((m) => words.every((w) => m.toLowerCase().includes(w))), shown = hit.length && !known.includes(model.value) ? hit : known;
@@ -91,12 +146,12 @@ function form(a) {
     b.disabled = false; b.textContent = was;
   };
   listing.onclick = during(listing, 'Buscando…', async () => {
-    known = await post('ai/models', draft()); showModels();
+    known = await send('ai/models', draft()); showModels();
     if (!known.length) say('O provedor não informou nenhum modelo de texto. Digite o nome do modelo.', 'note');
   });
   const test = h('button', { type: 'button' }, 'Testar'), save = h('button.primary', { type: 'submit' }, 'Salvar');
   const needModel = () => { if (!model.value.trim()) { model.focus(); throw new Error('Escolha o modelo.'); } };
-  test.onclick = during(test, 'Testando…', async () => { needModel(); say(worked(name.value.trim() || providers[provider.value].short, await post('ai/test', draft())), 'note okc'); });
+  test.onclick = during(test, 'Testando…', async () => { needModel(); say(worked(name.value.trim() || providers[provider.value].short, await send('ai/test', draft())), 'note okc'); });
   const body = h('form.create', { id, onsubmit: (e) => { e.preventDefault(); keep(); } }, h('div.fields2', null,
     field('Provedor', provider, tip), field('Nome na tela', name, h('small.dim', null, 'Para reconhecer a resposta de cada um.')),
     h('div.f.wide', null, h('label.field', { htmlFor: `${id}-url` }, 'Endereço da API'), Object.assign(url, { id: `${id}-url` })),
@@ -105,7 +160,7 @@ function form(a) {
   env.ariaLabel = 'Nome da variável de ambiente';
   const keep = during(save, 'Salvando…', async () => {
     needModel();
-    const saved = await post('ai/save', draft());
+    const saved = await send('ai/save', draft());
     await refresh(); changed(); await openAgents(`${saved.name} salvo. Use Testar para conferir se ele responde.`);
   });
   save.setAttribute('form', id);
@@ -181,7 +236,7 @@ function begin(key, to, text, again, redraw) {
       box.replaceChildren(head(agent.model, h('button', { type: 'button', onclick: () => ac.abort() }, 'Cancelar')), h('p.dim', null, clock, '. Modelos que pensam mais podem levar alguns minutos.'));
       footer();
       try {
-        const r = item.reply = await post('ai/ask', { id: agent.id, mode, text: body }, ac.signal);
+        const r = item.reply = await send('ai/ask', { id: agent.id, mode, text: body }, ac.signal);
         const used = r.in || r.out ? `${((r.in ?? 0) + (r.out ?? 0)).toLocaleString('pt-BR')} tokens` : '';
         box.replaceChildren(head([r.model || agent.model, `${Math.round(r.ms / 1000)} s`, used].filter(Boolean).join(' · '), h('button', { type: 'button', onclick: () => copy(r.text) }, 'Copiar')),
           ...markdown(r.text), ...(r.cut ? [h('p.warnc', null, 'A resposta bateu no limite de tamanho e veio cortada.')] : []));

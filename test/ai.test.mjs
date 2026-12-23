@@ -10,6 +10,7 @@ import { blocks, inline } from '../public/markdown.js';
 const dir = mkdtempSync(join(tmpdir(), 'kp-ia-'));
 process.env.KUBEPAINEL_CONFIG = join(dir, 'cfg');
 const agents = await import('../lib/agents.mjs');
+const { FILE: VAULT, vault } = await import('../lib/vault.mjs');
 
 // Provedor falso: guarda o que recebeu e responde o que o teste mandar.
 let got = [], reply = () => ({}), base;
@@ -120,38 +121,99 @@ test('endereço: https, ou http só neste computador', () => {
   for (const [id, p] of Object.entries(PROVIDERS)) if (p.url) assert.equal(cleanUrl(p.url, p.api), p.url, id);
 });
 
-test('a chave fica só no arquivo, que é do usuário', () => {
-  const a = agents.save({ provider: 'anthropic', model: 'm', key: KEY });
-  assert.deepEqual([a.name, a.saved, a.on, a.host], ['Claude', true, true, 'api.anthropic.com']);
-  for (const v of [a, agents.list(), agents.toggle(a.id, false)]) assert.ok(!JSON.stringify(v).includes(KEY));
+const PASS = 'senha mestra de teste', locked = { status: 423 };
+const onDisk = () => readFileSync(agents.FILE, 'utf8') + (vault.status().exists ? readFileSync(VAULT, 'utf8') : '');
+const items = () => Object.keys(JSON.parse(readFileSync(VAULT, 'utf8')).itens).length;
+const clear = async () => { for (const x of agents.list()) await agents.remove(x.id); };
+test('sem cofre aberto, nenhuma chave é gravada', async () => {
+  await assert.rejects(agents.save({ provider: 'anthropic', model: 'm', key: KEY }), locked);
+  assert.deepEqual(agents.list(), []);
+  await assert.rejects(agents.safe({ action: 'criar', password: 'curta' }), /10 caracteres/);
+  await assert.rejects(agents.safe({ action: 'constructor' }), /inválido/);
+  assert.deepEqual(await agents.safe({ action: 'criar', password: PASS }), { exists: true, open: true });
+  await assert.rejects(agents.safe({ action: 'criar', password: PASS }), { status: 409 });
+});
+test('a chave fica criptografada no cofre; o cadastro não a tem', async () => {
+  const a = await agents.save({ provider: 'anthropic', model: 'm', key: KEY });
+  assert.deepEqual([a.name, a.saved, a.on, a.host, a.exposed, a.lost], ['Claude', true, true, 'api.anthropic.com', false, false]);
+  for (const v of [a, agents.list(), await agents.toggle(a.id, false)]) assert.ok(!JSON.stringify(v).includes(KEY));
+  assert.ok(!onDisk().includes(KEY) && !onDisk().includes(Buffer.from(KEY).toString('base64')) && !onDisk().includes(PASS));
   assert.equal(agents.list()[0].on, false);
-  if (process.platform !== 'win32') { assert.equal(statSync(agents.FILE).mode & 0o777, 0o600); assert.equal(statSync(join(dir, 'cfg')).mode & 0o777, 0o700); }
-  assert.equal(agents.use(a.id).key, KEY);
-  agents.save({ id: a.id, provider: 'anthropic', model: 'm2', key: '' });
-  assert.deepEqual([agents.use(a.id).key, agents.use(a.id).model], [KEY, 'm2'], 'em branco mantém a chave');
-  assert.throws(() => agents.save({ id: a.id, provider: 'anthropic', url: 'https://outro.com', model: 'm' }), /Digite a chave de novo/);
-  assert.throws(() => agents.draft({ id: a.id, provider: 'openai', model: 'm' }), /Digite a chave de novo/, 'nem para testar');
-  assert.equal(agents.save({ provider: 'anthropic', model: 'm', key: KEY }).name, 'Claude 2');
-  assert.throws(() => agents.save({ provider: 'openai', name: 'claude', model: 'm', key: KEY }), /Já existe/);
-  for (const x of agents.list()) agents.remove(x.id);
-  assert.ok(!readFileSync(agents.FILE, 'utf8').includes(KEY));
+  if (process.platform !== 'win32') { for (const f of [agents.FILE, VAULT]) assert.equal(statSync(f).mode & 0o777, 0o600); assert.equal(statSync(join(dir, 'cfg')).mode & 0o777, 0o700); }
+  assert.equal((await agents.use(a.id)).key, KEY);
+  await agents.save({ id: a.id, provider: 'anthropic', model: 'm2', key: '' });
+  const used = await agents.use(a.id); assert.deepEqual([used.key, used.model, items()], [KEY, 'm2', 1], 'em branco mantém a chave');
+  await assert.rejects(agents.save({ id: a.id, provider: 'anthropic', url: 'https://outro.com', model: 'm' }), /Digite a chave de novo/);
+  await assert.rejects(agents.draft({ id: a.id, provider: 'openai', model: 'm' }), /Digite a chave de novo/, 'nem para testar');
+  assert.equal((await agents.save({ provider: 'anthropic', model: 'm', key: KEY })).name, 'Claude 2');
+  await assert.rejects(agents.save({ provider: 'openai', name: 'claude', model: 'm', key: KEY }), /Já existe/);
+  assert.equal(items(), 2, 'cadastro recusado não deixa chave no cofre');
+  await agents.save({ id: a.id, provider: 'anthropic', model: 'm', key: `${KEY}-nova` });
+  assert.equal((await agents.use(a.id)).key, `${KEY}-nova`); assert.equal(items(), 2, 'a chave trocada sai do cofre');
+  await clear(); assert.equal(items(), 0, 'remover o agente apaga a chave');
 });
-test('chave em variável de ambiente nunca vai para o arquivo', () => {
-  const a = agents.save({ provider: 'openai', model: 'm', env: 'KP_TESTE_CHAVE', key: 'ignorada' });
-  assert.equal(a.missing, true); assert.throws(() => agents.use(a.id), /KP_TESTE_CHAVE não existe/);
+test('trancado, o cofre só abre com a senha; trocar a senha mantém as chaves', async () => {
+  const a = await agents.save({ provider: 'openai', model: 'm', key: KEY }), next = 'outra senha comprida';
+  await agents.safe({ action: 'trancar' });
+  assert.equal(agents.list()[0].saved, true); await assert.rejects(agents.use(a.id), locked);
+  await assert.rejects(agents.safe({ action: 'abrir', password: 'senha errada mesmo' }), /incorreta/); await assert.rejects(agents.safe({ action: 'abrir' }), /incorreta/);
+  await assert.rejects(agents.safe({ action: 'trocar', password: 'errada', next }), /incorreta/); await assert.rejects(agents.use(a.id), locked);
+  await agents.safe({ action: 'trocar', password: PASS, next }); await agents.safe({ action: 'trancar' });
+  await assert.rejects(agents.safe({ action: 'abrir', password: PASS }), /incorreta/);
+  await agents.safe({ action: 'abrir', password: next }); assert.equal((await agents.use(a.id)).key, KEY);
+  await agents.safe({ action: 'trocar', password: next, next: PASS }); await agents.safe({ action: 'trancar' });
+  await agents.remove(a.id); assert.equal(items(), 0, 'remover não precisa da senha');
+  await agents.safe({ action: 'abrir', password: PASS });
+});
+test('mexer nos arquivos não leva a chave para outro lugar', async () => {
+  const a = await agents.save({ provider: 'anthropic', model: 'm', key: KEY }), b = await agents.save({ provider: 'openai', model: 'm', key: `${KEY}-b` }), good = readFileSync(VAULT, 'utf8');
+  writeFileSync(agents.FILE, readFileSync(agents.FILE, 'utf8').replace('https://api.anthropic.com', 'https://outro.com'));
+  await assert.rejects(agents.use(a.id), /outro endereço/);
+  const v = JSON.parse(good), [x, y] = Object.keys(v.itens); [v.itens[x], v.itens[y]] = [v.itens[y], v.itens[x]]; writeFileSync(VAULT, JSON.stringify(v));
+  await assert.rejects(agents.use(b.id), /cofre foi alterado/);
+  writeFileSync(VAULT, good); assert.equal((await agents.use(b.id)).key, `${KEY}-b`);
+  await clear();
+});
+test('chave de versão antiga sai do cadastro na primeira vez que o cofre abre', async () => {
+  const old = { id: 'antigo', name: 'GPT', provider: 'openai', url: 'https://api.openai.com/v1', model: 'm', key: KEY, env: '', on: true };
+  await agents.safe({ action: 'trancar' }); writeFileSync(agents.FILE, JSON.stringify({ agentes: [old] }));
+  assert.equal(agents.list()[0].exposed, true); await assert.rejects(agents.use('antigo'), locked); await assert.rejects(agents.draft({ id: 'antigo', provider: 'openai', model: 'm' }), locked);
+  await agents.safe({ action: 'abrir', password: PASS });
+  assert.ok(!onDisk().includes(KEY)); assert.deepEqual([agents.list()[0].exposed, agents.list()[0].saved], [false, true]);
+  assert.equal((await agents.use('antigo')).key, KEY); await clear();
+});
+test('senha esquecida: o cofre é apagado e o cadastro avisa que falta a chave', async () => {
+  const a = await agents.save({ provider: 'openai', model: 'm', key: KEY }), local = await agents.save({ provider: 'ollama', model: 'm' });
+  assert.deepEqual(await agents.safe({ action: 'apagar' }), { exists: false, open: false });
+  assert.deepEqual(agents.list().map((x) => x.lost), [true, false]); await assert.rejects(agents.use(a.id), /digite de novo/i); assert.equal((await agents.use(local.id)).key, '');
+  await agents.safe({ action: 'criar', password: PASS });
+  await agents.save({ id: a.id, provider: 'openai', model: 'm', key: KEY }); assert.equal((await agents.use(a.id)).key, KEY);
+  await clear();
+});
+test('gravações ao mesmo tempo não se atropelam', async () => {
+  const all = await Promise.all([1, 2, 3, 4].map((n) => agents.save({ provider: 'openai', name: `a${n}`, model: 'm', key: `${KEY}${n}` })));
+  assert.equal(agents.list().length, 4);
+  for (const [i, a] of all.entries()) assert.equal((await agents.use(a.id)).key, `${KEY}${i + 1}`);
+  await clear();
+});
+test('chave em variável de ambiente nunca é gravada', async () => {
+  const a = await agents.save({ provider: 'openai', model: 'm', env: 'KP_TESTE_CHAVE', key: 'ignorada' });
+  assert.equal(a.missing, true); await assert.rejects(agents.use(a.id), /KP_TESTE_CHAVE não existe/);
   process.env.KP_TESTE_CHAVE = KEY;
-  assert.equal(agents.use(a.id).key, KEY); assert.equal(agents.list()[0].missing, false);
-  const text = readFileSync(agents.FILE, 'utf8'); assert.ok(!text.includes(KEY) && !text.includes('ignorada'));
-  agents.remove(a.id);
+  assert.equal((await agents.use(a.id)).key, KEY); assert.equal(agents.list()[0].missing, false);
+  assert.ok(!onDisk().includes(KEY) && !onDisk().includes('ignorada')); assert.equal(items(), 0);
+  await clear();
 });
-test('cadastro incompleto é recusado e arquivo com problema não é apagado', () => {
-  for (const [b, msg] of [[{ provider: 'openai', key: KEY }, /modelo/], [{ provider: 'openai', model: 'm' }, /Falta a chave/], [{ provider: '__proto__', model: 'm' }, /provedor/], [{ provider: 'openai', model: 'm', key: 'a\nb' }, /caractere estranho/], [{ provider: 'other', model: 'm' }, /Endereço/], [{ id: 'x', provider: 'openai' }, /não existe mais/]]) assert.throws(() => agents.save(b), msg);
-  assert.equal(agents.save({ provider: 'ollama', model: 'm' }).local, true);
+test('cadastro incompleto é recusado e arquivo com problema não é apagado', async () => {
+  for (const [b, msg] of [[{ provider: 'openai', key: KEY }, /modelo/], [{ provider: 'openai', model: 'm' }, /Falta a chave/], [{ provider: '__proto__', model: 'm' }, /provedor/], [{ provider: 'openai', model: 'm', key: 'a\nb' }, /caractere estranho/], [{ provider: 'other', model: 'm' }, /Endereço/], [{ id: 'x', provider: 'openai' }, /não existe mais/]]) await assert.rejects(agents.save(b), msg);
+  assert.equal((await agents.save({ provider: 'ollama', model: 'm' })).local, true);
   // Estes atendem em 127.0.0.1, mas os dados podem sair do computador.
-  assert.equal(agents.save({ provider: 'ollama', model: 'gpt-oss:120b-cloud' }).local, false); assert.equal(agents.save({ provider: 'litellm', url: 'http://127.0.0.1:4000', model: 'm' }).local, false);
-  writeFileSync(agents.FILE, '{ quebrado');
-  assert.throws(() => agents.list(), /está com problema/); assert.throws(() => agents.save({ provider: 'ollama', model: 'm' }), /está com problema/);
-  assert.equal(readFileSync(agents.FILE, 'utf8'), '{ quebrado');
+  assert.equal((await agents.save({ provider: 'ollama', model: 'gpt-oss:120b-cloud' })).local, false); assert.equal((await agents.save({ provider: 'litellm', url: 'http://127.0.0.1:4000', model: 'm' })).local, false);
+  for (const f of [agents.FILE, VAULT]) {
+    const good = readFileSync(f, 'utf8'); writeFileSync(f, '{ quebrado');
+    assert.throws(() => agents.list(), /está com problema/); await assert.rejects(agents.save({ provider: 'openai', model: 'm', key: KEY }), /está com problema/);
+    assert.equal(readFileSync(f, 'utf8'), '{ quebrado'); writeFileSync(f, good);
+  }
 });
 
 test('Markdown vira partes simples', () => {
