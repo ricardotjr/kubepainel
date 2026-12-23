@@ -10,8 +10,8 @@ const SUGGEST = {
 const CLUSTER_WIDE = new Set(['storageclasses', 'ingressclasses', 'clusterroles']);
 let uid = 0;
 
-/** Janela comum: guarda contra perda do que foi digitado, valida e grava. */
-function dialog({ ctx, env, title, action, send, onDone }) {
+/** Janela comum: protege o que foi digitado, valida no cluster e guarda em memória. Nunca grava no cluster. */
+function dialog({ ctx, env, title, send, onDone }) {
   const dlg = $('#dlg'), body = h('div.dbody'), msg = h('div', { role: 'status' });
   let dirty = false, asked = null, busy = false;
   const say = (text, cls = 'error') => { msg.className = text ? cls : ''; msg.textContent = text; };
@@ -21,21 +21,19 @@ function dialog({ ctx, env, title, action, send, onDone }) {
     asked = null; say(''); run();
   };
   const close = () => { if (!busy) twice('close', dirty, 'O que você digitou será perdido. Feche de novo para confirmar.', () => dlg.close()); };
-  const sure = ctx.env === 'prod' && h('input', { type: 'checkbox' });
   const check = h('button', { type: 'button', onclick: () => run(true) }, 'Validar');
-  const go = h('button.primary', { type: 'button', onclick: () => run(false) }, action);
-  async function run(dryRun) {
+  const go = h('button.primary', { type: 'button', onclick: () => run(false) }, 'Guardar alteração');
+  async function run(validate) {
     if (busy) return;
     asked = null; say('');
-    if (!dryRun && sure && !sure.checked) { say('Este cluster é de produção. Marque a confirmação ao lado do botão.'); sure.focus(); return; }
     let request;
-    try { request = send(dryRun); } catch (e) { say(e.message); return; }
+    try { request = send(validate); } catch (e) { say(e.message); return; }
     if (!request) return; // o navegador já apontou o campo com problema
     busy = true; check.disabled = go.disabled = true; body.inert = true;
-    say(dryRun ? 'Validando no cluster…' : 'Enviando…', 'note');
+    say('Validando no cluster…', 'note');
     try {
       const r = await request;
-      if (dryRun) say('O cluster aceitou. Nada foi gravado ainda.', 'note okc');
+      if (validate) say(r.unchecked ? 'O namespace ainda está em memória. O cluster só vai conferir isto ao aplicar.' : 'O cluster aceitou. Nada foi gravado.', 'note okc');
       else { dirty = false; dlg.close(); onDone(r); }
     } catch (e) { say(e.message); }
     busy = false; check.disabled = go.disabled = false; body.inert = false;
@@ -43,8 +41,8 @@ function dialog({ ctx, env, title, action, send, onDone }) {
   dlg.replaceChildren(
     h('div.dhead', null, h('div', null, h('span.dim', null, 'Cluster: ', h('b', null, ctx.name), ' ', env), h('h2', null, title)), h('span.grow'), h('button', { type: 'button', ariaLabel: 'Fechar', onclick: close }, '✕')),
     body, msg,
-    h('div.dfoot', null, sure && h('label', null, sure, 'Confirmo a gravação em produção'), h('span.grow'), check, go));
-  dlg.oninput = (e) => { if (e.target !== sure) { dirty = true; asked = null; } };
+    h('div.dfoot', null, h('span.dim', null, 'Só vai para o cluster quando você aplicar.'), h('span.grow'), check, go));
+  dlg.oninput = () => { dirty = true; asked = null; };
   dlg.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
   dlg.oncancel = (e) => e.preventDefault();
   dlg.onclose = () => { if (!dlg.open) dlg.replaceChildren(); }; // não deixa senhas na página; o evento atrasa e a janela pode já ter reaberto
@@ -56,9 +54,19 @@ const yamlBox = (value) => h('textarea.yaml', { value, spellcheck: false, ariaLa
 // ---------- editar ----------
 export async function openEdit({ ctx, env, kind, ref, onDone }) {
   const { yaml, secretKeys } = await api('manifest', ref);
+  yamlDialog({ ctx, env, op: 'replace', kind: kind.kind, ref, yaml, secretKeys, onDone });
+}
+/** Retoma uma alteração que já está em memória. */
+export async function openPending({ item, env, onDone }) {
+  const { yaml } = await api('pending/source', { id: item.id });
+  const ref = { ctx: item.ctx.id, gv: item.gv, resource: item.resource, ns: item.ns, name: item.name };
+  yamlDialog({ ctx: item.ctx, env, op: item.op, kind: item.kind, ref, yaml, replaces: item.id, secretKeys: item.op === 'replace' && item.gv === 'v1' && item.resource === 'secrets' ? [] : null, onDone });
+}
+function yamlDialog({ ctx, env, op, kind, ref, yaml, replaces, secretKeys, onDone }) {
   const box = yamlBox(yaml);
-  const d = dialog({ ctx, env, title: `Editar ${kind.kind} ${ref.name}`, action: 'Salvar', onDone,
-    send: (dryRun) => post('replace', { ...ref, kind: kind.kind, yaml: box.value, dryRun }) });
+  const d = dialog({ ctx, env, title: `Editar ${kind} ${ref.name}`, onDone,
+    send: (validate) => post('pending/add', { ...ref, op, kind, yaml: box.value, replaces, validate }) });
+  if (replaces) d.body.append(h('p.note', null, 'Continuando a alteração que está em memória.'));
   if (secretKeys) d.body.append(h('p.note', null, 'Deixe "*** oculto ***" nas chaves que não vão mudar. Para trocar ou incluir um valor, escreva-o normalmente em um bloco stringData, por exemplo:', h('pre', null, `stringData:\n  ${secretKeys[0] ?? 'SENHA'}: "valor novo"`)));
   if (/argocd\.argoproj\.io\/tracking-id/.test(yaml)) d.body.append(h('p.note', null, 'Este componente é gerenciado pelo Argo CD, que pode desfazer a sua edição. Para valer de vez, mude também na origem (Git).'));
   d.body.append(box);
@@ -230,8 +238,8 @@ export function openCreate({ ctx, env, ns, kind: k, namespaces, onDone }) {
     };
     d.twice('form', to === 'form' && yamlTouched, 'Voltar ao formulário descarta o que você mudou no YAML. Clique de novo para confirmar.', swap);
   }
-  const d = dialog({ ctx, env, title: `Criar ${k.kind}`, action: 'Criar', onDone,
-    send: (dryRun) => {
+  const d = dialog({ ctx, env, title: `Criar ${k.kind}`, onDone,
+    send: (validate) => {
       let yaml = box.value;
       if (mode === 'form') {
         form?.check?.();
@@ -239,7 +247,7 @@ export function openCreate({ ctx, env, ns, kind: k, namespaces, onDone }) {
         if (!form) throw new Error('Preencha pela aba YAML.');
         yaml = toYAML(build());
       } else if (!nsInput.disabled && !nsInput.reportValidity()) return null;
-      return post('create', { ctx: ctx.id, gv: k.gv, kind: k.kind, yaml, ns: nsInput.disabled ? '' : nsInput.value.trim(), dryRun });
+      return post('pending/add', { ctx: ctx.id, op: 'create', gv: k.gv, resource: k.resource, kind: k.kind, yaml, ns: nsInput.disabled ? '' : nsInput.value.trim(), validate });
     } });
   box.hidden = true;
   d.body.append(tabs, el, box, listBox, h('datalist', { id: 'dl-ns' }, namespaces.map((n) => h('option', { value: n }))));

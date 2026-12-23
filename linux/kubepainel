@@ -81,7 +81,7 @@ class App(Gtk.Application):
         key = Gdk.keyval_name(event.keyval)
         zoom = self.web.get_zoom_level()
         if key in ("q", "Q"):
-            self.quit()
+            self.ask_quit()
         elif key in ("w", "W"):
             self.window.close()
         elif key in ("r", "R"):
@@ -97,10 +97,16 @@ class App(Gtk.Application):
         return True
 
     def on_close(self, *_):
-        count = self.open_forwards()
-        if count and self.ask(
-            f"Há {count} port-forward{'s' if count > 1 else ''} em uso",
-            "Você pode fechar só a janela e reabrir depois pelo menu de aplicativos.",
+        forwards, pending = self.count("forwards"), self.count("pending")
+        what = []
+        if forwards:
+            what.append(f"{forwards} port-forward{'s' if forwards > 1 else ''} em uso")
+        if pending:
+            what.append(self.pending_text(pending))
+        if what and self.ask(
+            f"Há {' e '.join(what)}",
+            "Você pode fechar só a janela e reabrir depois pelo menu de aplicativos."
+            + (" Se encerrar, as alterações em memória serão perdidas." if pending else ""),
             "Manter em segundo plano", "Encerrar tudo",
         ):
             self.window.hide()
@@ -108,12 +114,22 @@ class App(Gtk.Application):
         self.quit()
         return True
 
-    def open_forwards(self):
+    @staticmethod
+    def pending_text(n):
+        return f"{n} {'alterações não aplicadas' if n > 1 else 'alteração não aplicada'}"
+
+    def ask_quit(self):
+        pending = self.count("pending")
+        if not pending or not self.ask(f"Há {self.pending_text(pending)}", "Se encerrar, ela será perdida." if pending == 1 else "Se encerrar, elas serão perdidas.",
+                                       "Voltar", "Encerrar mesmo assim"):
+            self.quit()
+
+    def count(self, what):
         if not self.origin:
             return 0
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # nunca via proxy da rede
-            with opener.open(f"{self.origin}/api/forwards", timeout=2) as r:
+            with opener.open(f"{self.origin}/api/{what}", timeout=2) as r:
                 return len(json.load(r))
         except (OSError, ValueError):
             return 0

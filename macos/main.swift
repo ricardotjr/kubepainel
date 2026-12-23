@@ -93,6 +93,37 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         if a.runModal() == .alertFirstButtonReturn { startServer() } else { NSApp.terminate(nil) }
     }
 
+    // As alterações em memória vivem no servidor e se perdem ao encerrar.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let n = pendingCount()
+        #if SELFTEST
+        try? "\(n)".write(toFile: "\(ProcessInfo.processInfo.environment["SELFTEST_OUT"]!)/pendentes.txt", atomically: true, encoding: .utf8)
+        return .terminateNow
+        #else
+        guard n > 0 else { return .terminateNow }
+        let a = NSAlert()
+        a.messageText = n == 1 ? "Há 1 alteração não aplicada" : "Há \(n) alterações não aplicadas"
+        a.informativeText = "Se encerrar agora, o que está em memória será perdido. O cluster não muda."
+        a.addButton(withTitle: "Voltar")
+        a.addButton(withTitle: "Encerrar mesmo assim")
+        if a.runModal() != .alertFirstButtonReturn { return .terminateNow }
+        window.makeKeyAndOrderFront(nil)
+        return .terminateCancel
+        #endif
+    }
+
+    func pendingCount() -> Int {
+        guard let origin, server?.isRunning == true else { return 0 }
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var n = 0
+        URLSession.shared.dataTask(with: URLRequest(url: origin.appending(path: "api/pending"), timeoutInterval: 2)) { data, _, _ in
+            if let data, let list = try? JSONSerialization.jsonObject(with: data) as? [Any] { n = list.count }
+            done.signal()
+        }.resume()
+        _ = done.wait(timeout: .now() + 2.5)
+        return n
+    }
+
     func applicationWillTerminate(_ note: Notification) {
         quitting = true
         guard let server, server.isRunning else { return }

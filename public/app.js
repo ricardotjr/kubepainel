@@ -1,8 +1,9 @@
 import { $, age, api, copy, h, picker, post, store, toast } from './ui.js';
 import { CRD, apiGroup, customKinds, findKind, isCustom, keyOf, nativeGroups } from './groups.js';
 import { helpFor } from './help.js';
-import { openCreate, openEdit } from './editor.js';
+import { openCreate, openEdit, openPending } from './editor.js';
 import { logView } from './logview.js';
+import { draw as drawPending, pendingFor, refreshPending, setupPending } from './pending.js';
 
 const HAS_LOGS = new Set(['pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'replicationcontrollers', 'jobs', 'cronjobs', 'services']);
 const HAS_PF = new Set(['pods', 'services', 'deployments', 'statefulsets', 'replicasets', 'daemonsets']);
@@ -54,6 +55,7 @@ async function selectContext(ctx, want = {}) {
   $('#nsBtn').disabled = false; drawNs();
   $('#top').dataset.env = ctx.env;
   const t = $('#envTag'); t.hidden = !ctx.env; t.className = `env ${ctx.env}`; t.textContent = envName[ctx.env] ?? '';
+  drawPending();
   document.title = `${short(ctx.name)} · kubepainel`;
   $('#addBtn').hidden = true;
   $('#kinds').replaceChildren(h('div.empty', null, 'Conectando…'));
@@ -277,16 +279,38 @@ function jump(e) {
 // ---------- criar ----------
 $('#addBtn').onclick = () => openCreate({
   ctx: S.ctx, env: envTag(S.ctx.env), ns: S.ns, kind: S.kind, namespaces: S.namespaces,
-  onDone: ({ items }) => {
-    toast(`Criado: ${items.map((i) => `${i.kind}/${i.name}`).join(', ')}`);
-    const it = items[0], k = it && findKind(S.kinds, it);
-    if (!k) return loadList();
-    if (k.kind === 'Namespace') S.namespaces = [...new Set([...S.namespaces, it.name])].sort();
-    if (k.kind === 'CustomResourceDefinition') api('kinds', { ctx: S.ctx.id, refresh: 1 }).then((l) => { S.kinds = l.filter((x) => x.resource !== 'events'); S.kind = S.kinds.find((x) => keyOf(x) === keyOf(S.kind)) ?? S.kind; drawKinds(); }, () => {});
-    if (it.ns && S.ns && S.ns !== it.ns) { S.ns = it.ns; drawNs(); } // mostra onde foi criado
-    selectKind(k); openDetail({ name: it.name, ns: k.namespaced ? it.ns : '' }, 'manifest');
-  },
+  onDone: kept,
 });
+
+// ---------- alterações em memória ----------
+async function kept() {
+  await refreshPending();
+  toast('Guardado em memória. Falta aplicar no cluster.');
+}
+function applied(done) {
+  const mine = done.filter((d) => d.item.ctx.id === S.ctx?.id);
+  if (!mine.length) return;
+  for (const { item } of mine) {
+    if (item.op === 'create' && item.kind === 'Namespace') S.namespaces = [...new Set([...S.namespaces, item.name])].sort();
+  }
+  if (mine.some((d) => d.item.kind === 'CustomResourceDefinition')) { // surgiram tipos novos
+    const { ctx } = S;
+    api('kinds', { ctx: ctx.id, refresh: 1 }).then((l) => {
+      if (S.ctx !== ctx) return;
+      S.kinds = l.filter((x) => x.resource !== 'events');
+      if (S.kind !== EVENTS) S.kind = S.kinds.find((x) => keyOf(x) === keyOf(S.kind)) ?? S.kind;
+      drawKinds();
+    }, () => {});
+  }
+  const { item } = mine[0], k = findKind(S.kinds, item);
+  if (mine.length === 1 && item.op === 'create' && k) { // mostra o que acabou de nascer
+    if (item.ns && S.ns && S.ns !== item.ns) { S.ns = item.ns; drawNs(); }
+    selectKind(k); openDetail({ name: item.name, ns: item.ns }, 'manifest');
+    return;
+  }
+  loadList(true);
+  if (S.sel && S.tab === 'manifest' && mine.some((d) => d.item.name === S.sel.name && d.item.kind === S.kind.kind)) openDetail(S.sel, 'manifest');
+}
 
 $('#toCrds').onclick = () => { closeDetail(); selectKind(crdKind()); };
 $('#rowFilter').oninput = drawList;
@@ -396,11 +420,9 @@ const PANES = {
     const edit = h('button', { onclick: async () => {
       edit.disabled = true;
       try {
-        await openEdit({ ctx, env: envTag(ctx.env), kind, ref, onDone: () => {
-          toast(`${kind.kind}/${ref.name} salvo`);
-          loadList(true);
-          if (ok()) PANES.manifest(ref, pane, ok).catch((e) => toast(e.message));
-        } });
+        await refreshPending();
+        const item = pendingFor(ref), env = envTag(ctx.env);
+        await (item ? openPending({ item, env, onDone: kept }) : openEdit({ ctx, env, kind, ref, onDone: kept }));
       } catch (e) { toast(e.message); }
       edit.disabled = false;
     } }, 'Editar');
@@ -471,6 +493,7 @@ document.addEventListener('keydown', (e) => {
 try {
   const want = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
   await loadContexts();
+  setupPending({ current: () => S.ctx?.id, envTag, short, onApplied: applied, onKept: kept });
   loadForwards().catch(() => {});
   const ctx = S.contexts.find((c) => c.id === want.ctx);
   if (ctx) await selectContext(ctx, want);

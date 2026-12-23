@@ -75,7 +75,17 @@ O botão `+`, no canto da lista, cria um componente do tipo que está aberto. Pa
 
 Criar nunca altera o que já existe: se o nome estiver em uso, o cluster recusa.
 
-Para mudar um recurso, abra o **Manifesto** e clique em **Editar**. Se alguém o alterou enquanto você editava, nada é salvo. Em clusters de produção, criar e salvar pedem uma confirmação.
+Para mudar um recurso, abra o **Manifesto** e clique em **Editar**. Se alguém o alterou enquanto você editava, nada é gravado.
+
+### Alterações em memória
+
+**Guardar alteração** não grava no cluster: confere se ele aceitaria e guarda em memória. Uma nota no topo mostra quantas estão pendentes, com três botões:
+
+- **Detalhes:** o que vai mudar, linha a linha, comparando o cluster com a memória. Dali dá para aplicar, editar ou reverter uma por uma.
+- **Reverter:** descarta da memória; pede um segundo clique. Não desfaz o que já foi aplicado.
+- **Aplicar:** grava as do cluster que está na tela, na ordem em que foram guardadas, e para no primeiro erro. Em produção, abre os detalhes e pede uma confirmação.
+
+Elas continuam lá ao recarregar a página ou trocar de contexto, mas se perdem ao encerrar o painel. Os apps e o `Ctrl+C` avisam antes.
 
 ### Secrets
 
@@ -100,8 +110,9 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 
 ## Segurança
 
-- As consultas passam por um `kubectl proxy` que recusa POST, PUT, PATCH e DELETE. O painel só grava quando você clica em Criar (`kubectl create`) ou Salvar (`kubectl replace`), com as permissões do seu usuário. Ele não apaga recursos.
+- As consultas passam por um `kubectl proxy` que recusa POST, PUT, PATCH e DELETE. O painel só grava quando você clica em Aplicar (`kubectl create` ou `kubectl replace`), com as permissões do seu usuário; não existe rota que grave sem passar pela memória. Ele não apaga recursos.
 - Atende somente em `127.0.0.1` e recusa pedidos vindos de outros sites.
+- Alterações em memória ficam só no processo do servidor, nunca em disco. Nos detalhes, valores de Secret aparecem ocultos.
 - Valores de Secret não chegam à tela até você clicar no 👁 da linha.
 
 ## Configuração
@@ -143,11 +154,13 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/logs.mjs` | logs ao vivo por pod ou workload |
 | `lib/forwards.mjs` | port-forwards |
 | `lib/write.mjs` | criação, edição e ocultação de Secrets |
+| `lib/pending.mjs` | alterações em memória: guardar, aplicar e reverter |
 | `lib/kubectl.mjs` | execução do kubectl |
 | `public/app.js` | telas de contexto, lista e detalhe |
 | `public/groups.js`, `public/help.js` | grupos e ajuda do menu lateral |
 | `public/forms.js` | campos dos formulários e como viram manifesto |
 | `public/editor.js` | janela de criação e edição |
+| `public/pending.js`, `public/diff.js` | nota de alterações, detalhes e comparação |
 | `public/yaml.js` | geração de YAML (usada também pelo servidor) |
 | `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |
 | `public/ui.js`, `public/style.css` | peças de interface e estilo |

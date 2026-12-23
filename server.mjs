@@ -7,7 +7,8 @@ import { apiPath, closeAll, getJSON } from './lib/cluster.mjs';
 import { relatedPods, streamLogs } from './lib/logs.mjs';
 import { listForwards, startForward, stopAll, stopForward } from './lib/forwards.mjs';
 import { kubectl } from './lib/kubectl.mjs';
-import { create, decode, isSecret, mask, replace } from './lib/write.mjs';
+import * as pending from './lib/pending.mjs';
+import { decode, isSecret, mask } from './lib/write.mjs';
 import { toYAML } from './public/yaml.js';
 
 // Dentro do app do macOS: porta própria, com alternativas, e o servidor morre junto com a janela.
@@ -75,6 +76,9 @@ const byLast = (a, b) => String(b.last).localeCompare(String(a.last));
 const GET = {
   '/api/contexts': async () => ({ ...await listContexts(), stale: codeStamp() !== startedWith }),
   '/api/forwards': () => listForwards(),
+  '/api/pending': () => pending.list(),
+  '/api/pending/detail': (q) => pending.detail(q.id),
+  '/api/pending/source': (q) => pending.source(q.id),
   '/api/namespaces': async (q, ctx) =>
     (await getJSON(ctx, '/api/v1/namespaces')).items.map((n) => n.metadata.name).sort(),
   '/api/kinds': (q, ctx) => kinds(ctx, q.refresh),
@@ -163,18 +167,17 @@ const POST = {
     }
     return startForward(ctx, { ...b, resource, name });
   },
-  '/api/create': async (b) => {
+  // Não existe rota que grave direto: toda alteração passa pela memória e precisa ser aplicada.
+  '/api/pending/add': async (b) => {
     const ctx = await findContext(b.ctx);
+    if (!['create', 'replace'].includes(b.op)) throw bad('Operação inválida');
     if (typeof b.yaml !== 'string' || !b.yaml.trim()) throw bad('O YAML está vazio');
-    if (b.ns && !NAME.test(b.ns)) throw bad('Namespace inválido');
-    if (!GV.test(b.gv ?? '') || !/^\w+$/.test(b.kind ?? '')) throw bad('Tipo inválido');
-    return create(ctx, { yaml: b.yaml, gv: b.gv, kind: b.kind, ns: b.ns, dryRun: b.dryRun !== false });
+    if (!/^\w+$/.test(b.kind ?? '')) throw bad('Tipo inválido');
+    const ref = refOf({ ...b, name: b.op === 'create' ? '' : b.name }, b.op === 'replace');
+    return pending.add(ctx, { op: b.op, ref, kind: b.kind, yaml: b.yaml, replaces: b.replaces, validate: b.validate !== false });
   },
-  '/api/replace': async (b) => {
-    const ctx = await findContext(b.ctx), ref = refOf(b);
-    if (typeof b.yaml !== 'string' || !b.yaml.trim()) throw bad('O YAML está vazio');
-    return replace(ctx, ref, { yaml: b.yaml, kind: b.kind, dryRun: b.dryRun !== false });
-  },
+  '/api/pending/apply': (b) => pending.apply(b.id),
+  '/api/pending/discard': async (b) => pending.discard(b.id),
   '/api/forwards/stop': async (b) => { stopForward(String(b.id)); return { ok: true }; },
 };
 
@@ -251,5 +254,11 @@ listen();
 
 let closing = false;
 const shutdown = () => { if (closing) return; closing = true; stopAll(); closeAll(); process.exit(0); };
-for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, shutdown);
+let warned = false;
+process.on('SIGINT', () => { // Ctrl+C no terminal
+  if (!pending.count() || warned) return shutdown();
+  warned = true;
+  console.log(`\nHá ${pending.count()} alteração(ões) em memória, ainda não aplicada(s). Ctrl+C de novo encerra e descarta.`);
+});
+for (const s of ['SIGTERM', 'SIGHUP']) process.on(s, shutdown);
 if (IN_APP) process.stdin.on('end', shutdown).on('error', shutdown).resume(); // o app fechou ou caiu
