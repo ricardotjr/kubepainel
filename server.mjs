@@ -8,6 +8,7 @@ import { apiPath, closeAll, getJSON } from './lib/cluster.mjs';
 import { relatedPods, streamLogs } from './lib/logs.mjs';
 import { byLast, eventView } from './lib/events.mjs';
 import { incidents } from './lib/incidents.mjs';
+import { cluster, node, nodes, usage } from './lib/usage.mjs';
 import { listForwards, startForward, stopAll, stopForward } from './lib/forwards.mjs';
 import { kubectl, ready, retry, status } from './lib/kubectl.mjs';
 import { stringify } from './lib/json.mjs';
@@ -39,7 +40,7 @@ const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const codeStamp = () => {
   const dir = import.meta.dirname;
   try {
-    return ['server.mjs', 'public/yaml.js', ...readdirSync(join(dir, 'lib')).map((f) => join('lib', f))].map((f) => `${f}:${statSync(join(dir, f)).mtimeMs}`).join();
+    return ['server.mjs', 'public/yaml.js', 'public/usage.js', ...readdirSync(join(dir, 'lib')).map((f) => join('lib', f))].map((f) => `${f}:${statSync(join(dir, f)).mtimeMs}`).join();
   } catch { return ''; }
 };
 const startedWith = codeStamp();
@@ -145,6 +146,14 @@ const GET = {
     } catch (e) { throw bad((e.stderr || e.message).trim(), 502); }
     // O kubectl mostra aberto o token de uma ServiceAccount.
     return { text: isSecret(ref) ? describeSecret(text, await getJSON(ctx, apiPath(ref))) : text };
+  },
+  '/api/cluster': (q, ctx) => cluster(ctx),
+  // Consumo dos pods (de um namespace, do cluster ou dos que estão por trás de um componente) ou dos nós.
+  '/api/usage': (q, ctx) => {
+    if (q.gv === 'v1' && q.resource === 'nodes') return q.name ? node(ctx, refOf(q).name) : nodes(ctx);
+    if (q.name) return usage(ctx, refOf(q));
+    if (q.ns && !NAME.test(q.ns)) throw bad('Namespace inválido');
+    return usage(ctx, { ns: q.ns || '' });
   },
   '/api/incidents': (q, ctx) => {
     if (q.ns && !NAME.test(q.ns)) throw bad('Namespace inválido');

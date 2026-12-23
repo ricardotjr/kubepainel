@@ -34,6 +34,7 @@ export function incidentView({ data, words, showNs, where, openRef, canOpen, red
     const x = p.excerpt, isOpen = open.has(p.id) || (n === 0 && !closed.has(p.id));
     const more = h('div.pmore', null,
       p.evidence.length > 0 && part('Evidência', bullets(p.evidence)),
+      p.usage?.length > 0 && part('Consumo agora', bullets(p.usage)),
       x && part(`Fim do log de ${x.pod}${x.previous ? ', antes de cair' : ''}`, x.lines.length ? h('pre', null, x.lines.join('\n')) : h('p.dim', null, x.missing ?? 'O log está vazio.')),
       p.suspects.length > 0 ? part(p.lastOnly ? 'Mudou nas 24 h antes da última queda' : 'Mudou antes de começar', h('ul', null, p.suspects.map((s) => h('li', { title: full(s.at) }, h('b', null, before(s.at, p.since)), ` · ${s.title} · `, s.target ? link(s.target) : '', s.detail && h('div.dim', null, s.detail)))))
         : p.traced && part(p.lastOnly ? 'Mudou nas 24 h antes da última queda' : 'Mudou antes de começar', h('p.dim', null, 'Não achei deploy nem mudança de configuração deste componente nas 24 h anteriores.')),
@@ -76,6 +77,7 @@ export function incidentView({ data, words, showNs, where, openRef, canOpen, red
     h('div.ihead', null, h('h2', null, 'Problemas'), h('span.dim', null, counts.map(([l, n]) => `${n} ${LEVEL[l].toLowerCase()}`).join(' · ')), h('span.grow'), h('span.dim', { title: full(data.at) }, `Analisado às ${time(data.at, true)}`), ai.ready && data.problems.length > 1 && h('button', { onclick: () => ai.ask() }, 'Analisar tudo com IA')),
     ai.answers(),
     ...(problems.length ? problems.map(card) : [h('div.empty', null, data.problems.length ? 'Nenhum problema passa no filtro.' : `Nenhum problema encontrado ${where}. Verifiquei ${data.checked.pods} pods e ${data.checked.services} Services.`)]),
+    data.checked.usage && h('p.dim.foot', null, `Sem CPU e memória no diagnóstico: ${data.checked.usage}`),
     data.idle.length > 0 && h('p.dim.foot', null, `Com zero réplicas, então ninguém atende: ${data.idle.slice(0, 8).map((r) => `${showNs ? `${r.ns}/` : ''}${r.name}`).join(', ')}${data.idle.length > 8 ? ` e mais ${data.idle.length - 8} Services` : ''}. Se não foi de propósito, aumente as réplicas.`),
     h('div.ihead', { id: 'line' }, h('h2', null, 'Linha do tempo'), scope && h('button.on', { title: 'Mostrar tudo de novo', onclick: () => { scope = null; redraw(); } }, `Só ${scope.label} ✕`), h('span.grow'),
       h('label', { title: 'Criação de pods, download de imagens e outros eventos de rotina' }, h('input', { type: 'checkbox', checked: normal, onchange: (e) => { store.set('incNormal', e.target.checked); redraw(); } }), 'Eventos de rotina'), period),

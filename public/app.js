@@ -6,18 +6,23 @@ import { incidentView, resetIncidents } from './incidents.js';
 import { aiReady, answers, openAgents, openAsk, setupAi } from './ai.js';
 import { waitKubectl } from './setup.js';
 import { logView } from './logview.js';
+import { clusterScreen, indexUsage, usageCell, usagePane } from './usageview.js';
 import { draw as drawPending, pendingFor, refreshPending, setupPending } from './pending.js';
 
 const HAS_LOGS = new Set(['pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'replicationcontrollers', 'jobs', 'cronjobs', 'services']);
 const HAS_PF = new Set(['pods', 'services', 'deployments', 'statefulsets', 'replicasets', 'daemonsets']);
 const BUILTIN = /^(v1|apps\/.*|batch\/.*)$/;
-const EVENTS = 'events!', INCIDENTS = 'incidents!';
+const HAS_USAGE = new Set([...HAS_LOGS, 'nodes']);
+const EVENTS = 'events!', INCIDENTS = 'incidents!', CLUSTER = 'cluster!';
 // Telas que não são a lista de um tipo.
-const VIEWS = { [INCIDENTS]: 'Incidentes', [EVENTS]: 'Eventos' }, VIEW_SEARCH = { [INCIDENTS]: 'incidentes problemas diagnóstico linha do tempo', [EVENTS]: 'eventos events' };
+const VIEWS = { [INCIDENTS]: 'Incidentes', [EVENTS]: 'Eventos', [CLUSTER]: 'Uso do cluster' }, VIEW_SEARCH = { [INCIDENTS]: 'incidentes problemas diagnóstico linha do tempo', [EVENTS]: 'eventos events', [CLUSTER]: 'uso do cluster consumo cpu memória nós nodes control plane metrics top' };
+const PATH = { [INCIDENTS]: 'incidents', [EVENTS]: 'events', [CLUSTER]: 'cluster' };
+/** Listas que ganham colunas de CPU e memória. */
+const measured = (k) => !isView(k) && k?.gv === 'v1' && (k.resource === 'pods' || k.resource === 'nodes');
 const isView = (k) => typeof k === 'string';
 const kindId = (k) => (isView(k) ? k : k && keyOf(k));
 
-const S = { contexts: [], ctx: null, ns: '', namespaces: [], kinds: [], kind: null, data: null, sort: null, sel: null, tab: 'manifest' };
+const S = { contexts: [], ctx: null, ns: '', namespaces: [], kinds: [], kind: null, data: null, usage: null, sort: null, sel: null, tab: 'manifest' };
 const short = (n) => n.replace(/^kube-user@/, '');
 const envName = { prod: 'produção', pre: 'pré-produção', dev: 'dev' };
 let listSeq = 0, listBusy = false, loadedAt = 0, cleanup = null, detailSeq = 0;
@@ -195,7 +200,7 @@ $('#kindBtn').onclick = (e) => { redrawNs = null; picker(e.currentTarget, {
 }); };
 
 function selectKind(k) {
-  Object.assign(S, { kind: k, data: null, sort: null });
+  Object.assign(S, { kind: k, data: null, usage: null, sort: null });
   $('#rowFilter').value = '';
   $('#bar').hidden = false;
   $('#title').textContent = VIEWS[k] ?? k.kind;
@@ -205,7 +210,7 @@ function selectKind(k) {
   $('#toCrds').hidden = isView(k) || !isCustom(k);
   $('#warnOnly').hidden = k !== EVENTS;
   $('#wide').parentElement.hidden = isView(k);
-  $('#auto').parentElement.title = k === INCIDENTS ? 'Analisar de novo a cada 30 segundos, ou a cada minuto com todos os namespaces' : 'Atualizar a cada 5 segundos';
+  $('#auto').parentElement.title = k === CLUSTER ? 'Atualizar a cada 30 segundos' : k === INCIDENTS ? 'Analisar de novo a cada 30 segundos, ou a cada minuto com todos os namespaces' : 'Atualizar a cada 5 segundos';
   drawKinds(); saveHash(); loadList();
 }
 
@@ -215,19 +220,35 @@ async function loadList(quiet) {
   const seq = ++listSeq, { kind, ctx } = S;
   if (!quiet) { showError(''); $('#count').textContent = ''; if (!S.data) $('#list').replaceChildren(h('div.empty', null, kind === INCIDENTS ? 'Analisando…' : 'Carregando…')); }
   listBusy = true;
+  if (measured(kind)) loadUsage(quiet);
   try {
     const data = isView(kind)
-      ? await api(kind === EVENTS ? 'events' : 'incidents', { ctx: ctx.id, ns: S.ns })
+      ? await api(PATH[kind], { ctx: ctx.id, ns: kind === CLUSTER ? '' : S.ns })
       : await api('list', { ctx: ctx.id, gv: kind.gv, resource: kind.resource, ns: kind.namespaced ? S.ns : '' });
     if (seq !== listSeq) return;
     S.data = data; loadedAt = Date.now(); showError('');
-    if (quiet && kind === INCIDENTS && String(getSelection())) return; // não apaga o texto que está sendo copiado
+    if (quiet && (kind === INCIDENTS || kind === CLUSTER) && String(getSelection())) return; // não apaga o texto que está sendo copiado
     drawList();
   } catch (e) {
     if (seq !== listSeq) return;
     showError(e.message);
     if (!S.data) $('#list').replaceChildren();
   } finally { if (seq === listSeq) listBusy = false; }
+}
+
+/** CPU e memória chegam depois da lista, para não atrasá-la. O metrics-server mede de 15 em 15 segundos, então não adianta pedir mais vezes. */
+let usageAt = 0, usageSeq = 0;
+async function loadUsage(quiet) {
+  const { ctx, kind, ns } = S, scope = `${ctx.id} ${keyOf(kind)} ${ns}`;
+  if (S.usage?.scope !== scope) S.usage = null;
+  else if (quiet && Date.now() - usageAt < (ns ? 14_000 : 29_000)) return;
+  const seq = ++usageSeq;
+  usageAt = Date.now();
+  let got;
+  try { const r = await api('usage', { ctx: ctx.id, gv: kind.gv, resource: kind.resource, ns: kind.namespaced ? ns : '' }); got = { why: r.why, map: r.why ? null : indexUsage(r) }; } catch (e) { got = { why: e.message }; }
+  if (seq !== usageSeq || S.ctx !== ctx || S.kind !== kind || S.ns !== ns) return;
+  S.usage = { ...got, scope };
+  drawList();
 }
 
 const BAD = /^(Error|Err|CrashLoop|ImagePull|ErrImage|Failed|Evicted|OOMKilled|Invalid|CreateContainer|Unknown|NotReady|Lost|Degraded|Init:(Error|Crash|Err|Image))|BackOff/;
@@ -249,25 +270,28 @@ function drawList() {
   if (!S.data) return;
   if (S.kind === EVENTS) return drawEvents();
   if (S.kind === INCIDENTS) return drawIncidents();
+  if (S.kind === CLUSTER) return drawCluster();
   const { columns, rows, more } = S.data;
   const wide = $('#wide').checked, allNs = S.kind.namespaced && !S.ns;
   const cols = columns.map((c, i) => ({ ...c, i })).filter((c) => wide || !c.wide);
   const words = $('#rowFilter').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const use = S.usage?.map, KINDS = use ? [['cpu', 'CPU'], ['memory', 'Memória']] : [];
   let shown = rows.filter((r) => { const t = `${r.ns} ${r.cells.join(' ')}`.toLowerCase(); return words.every((w) => t.includes(w)); });
   if (S.sort) {
-    const { i, dir } = S.sort, val = (r) => sortVal(i < 0 ? r.ns : r.cells[i]);
+    const { i, dir } = S.sort, val = (r) => (typeof i === 'string' ? use?.get(`${r.ns}/${r.name}`)?.[i].used ?? -1 : sortVal(i < 0 ? r.ns : r.cells[i]));
     shown = [...shown].sort((a, b) => { const x = val(a), y = val(b); return dir * (typeof x === typeof y ? (x < y ? -1 : x > y ? 1 : 0) : typeof x === 'number' ? -1 : 1); });
   }
   $('#count').textContent = `${shown.length}${shown.length !== rows.length ? ` de ${rows.length}` : ''}${more ? ' (só os primeiros 1.000)' : ''}`;
   if (!shown.length) return $('#list').replaceChildren(h('div.empty', null, rows.length ? 'Nada passa no filtro.' : `Nenhum ${S.kind.kind} ${S.kind.namespaced && S.ns ? `em ${S.ns}` : 'no cluster'}.`));
   const th = (label, i) => h('th', { onclick: () => { S.sort = S.sort?.i === i ? (S.sort.dir > 0 ? { i, dir: -1 } : null) : { i, dir: 1 }; drawList(); } }, label, S.sort?.i === i ? (S.sort.dir > 0 ? ' ▲' : ' ▼') : '');
   const body = h('tbody', null, shown.map((r) => h(`tr.row${S.sel && S.sel.name === r.name && S.sel.ns === r.ns ? '.sel' : ''}`, { tabIndex: 0, onclick: () => openDetail(r), onkeydown: (e) => { if (e.key === 'Enter') openDetail(r); } },
-    allNs && h('td', null, r.ns), cols.map((c) => { const v = String(r.cells[c.i] ?? ''); return h('td', { title: v, className: cellClass(c.name, v) }, v); }))));
-  paint(h('table', null, h('thead', null, h('tr', null, allNs && th('Namespace', -1), cols.map((c) => th(c.name, c.i)))), body));
+    allNs && h('td', null, r.ns), cols.map((c) => { const v = String(r.cells[c.i] ?? ''); return h('td', { title: v, className: cellClass(c.name, v) }, v); }), KINDS.map(([k]) => usageCell(use.get(`${r.ns}/${r.name}`)?.[k], k)))));
+  paint(h('table', null, h('thead', null, h('tr', null, allNs && th('Namespace', -1), cols.map((c) => th(c.name, c.i)), KINDS.map(([k, label]) => th(label, k)))), body),
+    S.usage?.why && h('p.dim.foot', null, `Sem as colunas de CPU e memória: ${S.usage.why}`));
 }
-function paint(table) {
+function paint(...els) {
   const l = $('#list'), { scrollTop, scrollLeft } = l;
-  l.replaceChildren(table); l.scrollTop = scrollTop; l.scrollLeft = scrollLeft;
+  l.replaceChildren(...els.filter(Boolean)); l.scrollTop = scrollTop; l.scrollLeft = scrollLeft;
 }
 
 function eventTable(evs, showNs, linkable) {
@@ -291,6 +315,14 @@ function drawIncidents() {
     ai: { ready: aiReady(), ask: (p) => openAsk({ ctx, ns, now: () => ({ data: S.data, problem: p && (S.data.problems.find((x) => x.id === p.id) ?? p) }), redraw: () => { if (S.kind === INCIDENTS) drawList(); } }), answers: (p) => answers(ctx, ns, p) },
     canOpen: (r) => !!findKind(S.kinds, r),
     openRef: (r, tab = r.kind === 'Pod' ? 'events' : 'manifest', opts) => { const k = findKind(S.kinds, r); openDetail({ name: r.name, ns: k.namespaced ? r.ns : '' }, tab, k, opts); },
+  }));
+}
+function drawCluster() {
+  $('#count').textContent = S.data.nodes.length ? `${S.data.nodes.length} nó${S.data.nodes.length === 1 ? '' : 's'}` : '';
+  paint(clusterScreen({
+    data: S.data, words: $('#rowFilter').value.toLowerCase().split(/\s+/).filter(Boolean), redraw: drawList,
+    open: (r) => { const k = findKind(S.kinds, r); if (k) openDetail({ name: r.name, ns: r.ns ?? '' }, 'usage', k); else toast(`Tipo ${r.kind} não encontrado`); },
+    goPods: (ns) => { S.ns = ns; drawNs(); closeDetail(); resetIncidents(); selectKind(S.kinds.find((k) => keyOf(k) === 'pods')); },
   }));
 }
 function jump(e) {
@@ -349,7 +381,7 @@ $('#rowFilter').oninput = drawList;
 $('#wide').onchange = drawList;
 $('#warnOnly input').onchange = drawList;
 $('#reload').onclick = () => loadList();
-setInterval(() => { if ($('#auto').checked && !listBusy && !document.hidden && S.data && (S.kind !== INCIDENTS || Date.now() - loadedAt > (S.ns ? 29_000 : 59_000))) loadList(true); }, 5000);
+setInterval(() => { if ($('#auto').checked && !listBusy && !document.hidden && S.data && (S.kind === CLUSTER ? Date.now() - loadedAt > 29_000 : S.kind !== INCIDENTS || Date.now() - loadedAt > (S.ns ? 29_000 : 59_000))) loadList(true); }, 5000);
 
 // ---------- detalhe ----------
 function closeDetail() {
@@ -363,6 +395,7 @@ function openDetail(row, tab, k = S.kind, opts = {}) {
   S.sel = { name: row.name, ns: row.ns, k };
   const core = BUILTIN.test(k.gv);
   const tabs = [['manifest', 'Manifesto'], ['describe', 'Describe'], ['events', 'Eventos'],
+    ...(core && HAS_USAGE.has(k.resource) ? [['usage', 'Consumo']] : []),
     ...(core && HAS_LOGS.has(k.resource) ? [['logs', 'Logs']] : []), ...(core && HAS_PF.has(k.resource) ? [['pf', 'Port-forward']] : [])];
   S.tab = tabs.some(([t]) => t === (tab ?? S.tab)) ? tab ?? S.tab : 'manifest';
   const pane = h('div.pane');
@@ -473,6 +506,20 @@ const PANES = {
     await load();
     if (!ok()) return;
     const t = setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 10000);
+    cleanup = () => clearInterval(t);
+  },
+  async usage(ref, pane, ok) {
+    const box = h('div.scroll'), kPod = S.kinds.find((k) => keyOf(k) === 'pods');
+    const link = ref.resource !== 'pods' && kPod && ((p) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); openDetail({ name: p.name, ns: p.ns }, 'usage', kPod); } }, p.name));
+    const load = async () => {
+      const r = await api('usage', ref);
+      if (!ok() || (box.isConnected && String(getSelection()))) return;
+      box.replaceChildren(usagePane(r, { single: ref.resource === 'pods', link }));
+      if (!box.isConnected) pane.replaceChildren(box);
+    };
+    await load();
+    if (!ok()) return;
+    const t = setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 15000);
     cleanup = () => clearInterval(t);
   },
   async pf(ref, pane, ok) {

@@ -35,5 +35,5 @@ test('todo tipo nativo do menu tem ajuda própria', () => {
   const all = [...groups.flatMap((g) => g.items), kinds.find((x) => keyOf(x) === CRD)];
   assert.deepEqual(all.filter((x) => !hasHelp(x)).map((x) => x.kind), []);
   assert.match(helpFor(kinds.find((x) => x.kind === 'KongPlugin')).what, /configuration\.konghq\.com/);
-  assert.equal(helpFor(null).title, 'Eventos'); assert.equal(helpFor('events!').title, 'Eventos'); assert.equal(helpFor('incidents!').title, 'Incidentes');
+  assert.equal(helpFor(null).title, 'Eventos'); assert.equal(helpFor('events!').title, 'Eventos'); assert.equal(helpFor('incidents!').title, 'Incidentes'); assert.equal(helpFor('cluster!').title, 'Uso do cluster');
 });

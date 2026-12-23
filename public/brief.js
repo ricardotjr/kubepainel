@@ -20,6 +20,7 @@ function problemText(p, withLog = true) {
     p.since && `${p.lastOnly ? 'Última queda' : 'Desde'}: ${time(p.since)}`,
     `Causa sugerida pelas regras da ferramenta: ${p.cause}`,
     ...(p.evidence.length ? ['Evidência:', ...list(p.evidence)] : []),
+    ...(p.usage?.length ? ['Consumo no momento da análise (não há histórico):', ...list(p.usage)] : []),
     ...(withLog && x?.lines.length ? [`Fim do log de ${x.pod}${x.previous ? ', antes de cair' : ''}:`, ...x.lines.map((l) => `| ${l}`)] : withLog && x?.missing ? [`Log: ${x.missing}`] : []),
     ...(p.suspects.length ? ['Mudou antes de começar:', ...list(p.suspects.map((s) => `${time(s.at)} ${s.title}${s.target ? ` em ${name(s.target)}` : ''}${s.detail ? `: ${s.detail}` : ''}`))]
       : p.traced ? ['Nenhum deploy nem mudança de configuração deste componente nas 24 h anteriores.'] : []),

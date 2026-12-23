@@ -136,6 +136,26 @@ Os tipos criados por CRD (do seu projeto ou de produtos como Kong e Calico) não
 
 O `?` ao lado de cada componente explica o que ele é e para que serve. Os textos ficam em `public/help.js`.
 
+## Consumo de CPU e memória
+
+Os números vêm do **metrics-server** do cluster, os mesmos do `kubectl top`. Ele mede só CPU e memória, a cada 15 segundos ou mais, e não guarda histórico: o que aparece é o momento.
+
+- **Listas de Pod e de Node:** colunas CPU e Memória, com a barra do quanto já foi usado do limite. Fica vermelha a partir de 90%. Clique no título da coluna para ordenar.
+- **Aba Consumo**, ao abrir um pod, um workload, um Service ou um nó: uso de cada container contra o request e o limite, e avisos como memória perto do limite, falta de limite ou request folgado demais.
+- **Uso do cluster**, no menu: vale para o cluster inteiro, seja qual for o namespace escolhido, e atualiza a cada 30 segundos.
+  - total de CPU e memória em uso e reservado (a soma dos requests, que decide se cabe mais um pod);
+  - control plane: uso de `kube-apiserver`, `etcd`, `kube-scheduler` e `kube-controller-manager`;
+  - cada nó, com estado, uso, reserva e pods;
+  - os pods que mais usam e o total por namespace.
+
+As porcentagens dos nós são sobre o valor alocável, como no `kubectl top node`.
+
+Limites:
+
+- Sem metrics-server, ou sem permissão em `metrics.k8s.io`, a tela diz o motivo e mostra só o que foi reservado.
+- Ver os nós e o total exige permissão para listar nós e pods do cluster inteiro.
+- Em serviços gerenciados, como AKS, EKS e GKE, o control plane fica com o provedor e não aparece.
+
 ## Incidentes
 
 **Incidentes**, no alto do menu, responde o que está quebrado no namespace selecionado, qual a causa provável e o que mudou antes. Com "Todos os namespaces", analisa o cluster inteiro. Só lê: nada é instalado nem alterado.
@@ -147,7 +167,8 @@ O `?` ao lado de cada componente explica o que ele é e para que serve. Os texto
 - pod sem nó, sem volume, sem rede, sem o ConfigMap ou Secret que usa, ou que não fica pronto;
 - deploy travado, cota esgotada e pod recusado por política;
 - Service sem pod pronto, com seletor errado ou porta inexistente;
-- Job e CronJob que falham, volume que não é criado, HPA sem métricas ou no máximo e nó com problema.
+- Job e CronJob que falham, volume que não é criado, HPA sem métricas ou no máximo e nó com problema;
+- container com memória ou CPU a partir de 90% do limite, quando o cluster tem metrics-server.
 
 **Linha do tempo** junta deploys (com a diferença entre as versões), mudanças em ConfigMaps e Secrets, quedas e eventos. "Só isto na linha do tempo" mostra apenas o componente do problema e a configuração que ele usa.
 
@@ -181,7 +202,7 @@ A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pr
 
 O que sai do computador:
 
-- Só o texto mostrado na janela, que você pode editar: o problema, a evidência, o fim do log, a linha do tempo e os outros problemas. O nome do cluster não vai, mas alguns provedores, como o GKE, o colocam no nome dos nós. Nomes de namespaces, pods, serviços e nós vão.
+- Só o texto mostrado na janela, que você pode editar: o problema, a evidência, o consumo de CPU e memória, o fim do log, a linha do tempo e os outros problemas. O nome do cluster não vai, mas alguns provedores, como o GKE, o colocam no nome dos nós. Nomes de namespaces, pods, serviços e nós vão.
 - Senhas, tokens, e-mails, telefones, CPF, CNPJ, cartões e IPs são trocados por marcas como `[oculto]`. A busca é automática e pode falhar: leia antes de enviar.
 - Em produção, ou em um cluster cujo nome não diz o ambiente, é preciso confirmar o envio para fora.
 - Para OpenAI, Azure e Gemini, o pedido vai com a opção de não guardar a conversa. O que cada provedor retém além disso depende do contrato da sua conta.
@@ -296,6 +317,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/incidents.mjs`, `lib/events.mjs` | leitura do cluster para a tela Incidentes e formato dos eventos |
 | `lib/diagnose.mjs`, `lib/timeline.mjs` | regras do diagnóstico e linha do tempo |
 | `lib/ai.mjs`, `lib/prompts.mjs` | provedores de IA, formato de cada API e instruções dadas aos agentes |
+| `lib/usage.mjs` | leitura do metrics-server e soma por nó, namespace e cluster |
 | `lib/certs.mjs` | certificados aceitos nas conexões para fora |
 | `lib/agents.mjs` | cadastro dos agentes de IA |
 | `lib/vault.mjs` | cofre criptografado das chaves de IA |
@@ -314,6 +336,8 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `public/setup.js` | tela de instalação do kubectl |
 | `public/yaml.js` | geração de YAML (usada também pelo servidor) |
 | `public/incidents.js` | tela Incidentes |
+| `public/usageview.js` | colunas de consumo, aba Consumo e tela Uso do cluster |
+| `public/usage.js` | contas do consumo e avisos (usadas também pelo servidor) |
 | `public/ai.js`, `public/markdown.js` | cadastro dos agentes, envio e respostas |
 | `public/brief.js` | texto enviado à IA e ocultação de dados sensíveis |
 | `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |
