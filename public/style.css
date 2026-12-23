@@ -23,7 +23,8 @@ label{display:inline-flex;gap:4px;align-items:center;white-space:nowrap;color:va
 #body{flex:1;display:flex;min-height:0}
 #side{width:216px;flex:none;border-right:1px solid var(--line);overflow:auto;padding:8px}
 #side input{width:100%;margin-bottom:6px}
-#side h2{font-size:12px;font-weight:600;color:var(--dim);margin:10px 6px 2px}
+.group{margin-top:8px}#side .group>summary{font-size:12px;font-weight:600}.sub{margin-left:8px}
+#side summary:hover{color:var(--text)}#sideBtn{padding:6px 10px;font-size:15px}
 #side summary{cursor:pointer;color:var(--dim);padding:3px 6px;overflow-wrap:anywhere}
 #side button{display:block;width:100%;text-align:left;border:0;background:none;padding:3px 8px;overflow:hidden;text-overflow:ellipsis}
 #side button:hover{background:var(--hover)}#side button.on{background:var(--sel);color:var(--text);font-weight:600}

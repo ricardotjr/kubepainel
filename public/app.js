@@ -98,7 +98,14 @@ $('#nsBtn').onclick = (e) => {
 };
 
 // ---------- tipos ----------
+/** Grupo recolhível que lembra a escolha; sem escolha, vale o padrão. */
+function group(title, openByDefault, kids, cls = 'group') {
+  const el = h(`details.${cls}`, { open: store.get('groups', {})[title] ?? openByDefault },
+    h('summary', { onclick: () => store.set('groups', { ...store.get('groups', {}), [title]: !el.open }) }, title), kids);
+  return el;
+}
 function drawKinds() {
+  $('#kindBtn b').textContent = S.kind === EVENTS ? 'Eventos' : S.kind?.kind ?? '—';
   const f = $('#kindFilter').value.toLowerCase();
   const by = new Map(S.kinds.map((k) => [keyOf(k), k]));
   const btn = (k, label) => h(`button${S.kind === k ? '.on' : ''}`, { title: k === EVENTS ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label);
@@ -113,16 +120,39 @@ function drawKinds() {
     for (const [title, keys] of GROUPS) {
       const ks = keys.map((k) => by.get(k)).filter(Boolean);
       ks.forEach((k) => by.delete(keyOf(k)));
-      if (ks.length) out.push(h('h2', null, title), ...ks.map((k) => btn(k, k.kind)));
+      if (ks.length) out.push(group(title, true, ks.map((k) => btn(k, k.kind))));
     }
     const rest = new Map();
     for (const k of by.values()) { const g = k.gv.includes('/') ? k.gv.split('/')[0] : 'core'; rest.set(g, [...(rest.get(g) ?? []), k]); }
-    if (rest.size) out.push(h('h2', null, 'Outros'));
-    for (const [g, ks] of [...rest].sort()) out.push(h('details', { open: ks.includes(S.kind) }, h('summary', null, g), ks.map((k) => btn(k, k.kind))));
+    const others = [];
+    for (const [g, ks] of [...rest].sort()) others.push(group(g, ks.includes(S.kind), ks.map((k) => btn(k, k.kind)), 'sub'));
+    if (others.length) out.push(group('Outros', true, others));
   }
   $('#kinds').replaceChildren(...out);
 }
 $('#kindFilter').oninput = drawKinds;
+
+// Menu lateral recolhido: o tipo passa a ser escolhido no topo.
+function setSide(open) {
+  store.set('side', open);
+  $('#side').hidden = !open;
+  $('#kindBtn').hidden = open;
+  const b = $('#sideBtn');
+  b.setAttribute('aria-expanded', String(open));
+  b.title = `${open ? 'Recolher' : 'Mostrar'} menu (${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+'}B)`;
+}
+$('#sideBtn').onclick = () => setSide($('#side').hidden);
+setSide(store.get('side', true));
+$('#kindBtn').onclick = (e) => picker(e.currentTarget, {
+  placeholder: 'Buscar tipo…',
+  items: () => {
+    if (!S.kinds.length) return [];
+    const main = GROUPS.flatMap(([, keys]) => keys), rank = (k) => { const i = main.indexOf(keyOf(k)); return i < 0 ? main.length : i; };
+    return [{ value: EVENTS, label: 'Eventos', search: 'eventos events' },
+      ...[...S.kinds].sort((a, b) => rank(a) - rank(b)).map((k) => ({ value: k, label: k.kind, search: `${k.kind} ${k.resource} ${k.short} ${k.gv}`, extra: () => h('span.dim', null, k.gv.includes('/') ? k.gv.split('/')[0] : '') }))];
+  },
+  onPick: (k) => { closeDetail(); selectKind(k); },
+});
 
 function selectKind(k) {
   Object.assign(S, { kind: k, data: null, sort: null });
@@ -344,6 +374,7 @@ document.addEventListener('mousedown', (e) => { if (!$('#pfPanel').contains(e.ta
 setInterval(() => { if (!document.hidden && (Number($('#pfCount').textContent) || !$('#pfPanel').hidden)) loadForwards().catch(() => {}); }, 5000);
 
 document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') { e.preventDefault(); setSide($('#side').hidden); return; }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const typing = /INPUT|SELECT|TEXTAREA/.test(e.target.tagName);
   if (e.key === '/' && !typing) { const t = $('#detail .q') ?? $('#rowFilter'); e.preventDefault(); t.focus(); }

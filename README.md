@@ -30,10 +30,10 @@ Arraste `Kubepainel.app` para Aplicativos e abra com dois cliques.
 ### Ubuntu
 
 ```bash
-sudo apt install ./kubepainel_0.1.0_amd64.deb
+sudo apt install --reinstall ./kubepainel_0.1.0_amd64.deb
 ```
 
-Depois, abra "Kubepainel" pelo menu de aplicativos. Para remover: `sudo apt remove kubepainel`.
+O `--reinstall` garante a troca quando o pacote novo tem a mesma versão do instalado. Depois, abra "Kubepainel" pelo menu de aplicativos. Para remover: `sudo apt remove kubepainel`.
 
 - Fechar a janela encerra tudo. Se houver port-forward aberto, o app pergunta se deve continuar em segundo plano; abrir de novo pelo menu traz a janela de volta.
 - Atalhos: `Ctrl+R` recarrega, `Ctrl` com `+`, `-` e `0` ajusta o zoom, `Ctrl+Q` encerra.
@@ -54,6 +54,10 @@ O painel lê `~/.kube/config`, `~/.kube/*.yaml`, `~/.kube/configs/` e `~/.kube/k
 A etiqueta (dev, pré-produção, produção) vem do nome do contexto e do arquivo. Clusters de produção ganham uma faixa vermelha no topo.
 
 No seletor de namespace, a estrela `☆` define o padrão daquele contexto. Essa escolha fica salva no navegador.
+
+## Menu lateral
+
+O botão `☰` (ou `Cmd+B` no Mac, `Ctrl+B` no Ubuntu) recolhe o menu inteiro; nesse modo, o tipo de recurso é escolhido no topo. Cada grupo também recolhe ao clicar no título. As escolhas ficam salvas.
 
 ## Filtro de logs
 
@@ -103,13 +107,7 @@ Não há `npm install`: o projeto não tem dependências.
 
 1. Rode `npm run dev` e abra http://localhost:7070. Mudanças em `public/` aparecem ao recarregar a página. O reinício do servidor encerra os port-forwards abertos.
 2. Rode `npm test`.
-3. Suba a versão, para o Ubuntu reconhecer o pacote como atualização:
-
-   ```bash
-   npm version patch --no-git-tag-version
-   ```
-
-4. Rode `npm run build` e instale o que saiu em `dist/`. No Mac, encerre o app aberto com `Cmd+Q` antes de substituir.
+3. Rode `npm run build` e instale o que saiu em `dist/`. No Mac, encerre o app aberto com `Cmd+Q` antes de substituir.
 
 O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run dev`.
 
