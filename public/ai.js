@@ -2,7 +2,7 @@
 import { $, api, copy, h, post, store, toast } from './ui.js';
 import { brief, dossier, redact } from './brief.js';
 import { blocks, inline } from './markdown.js';
-import { startsOn } from './topics.js';
+import { joinSurveys, spacesIn, startsOn } from './topics.js';
 
 let agents = [], providers = {}, file = '', vault = {}, changed = () => {};
 const runs = new Map(); // análises feitas nesta página: chave → elemento já desenhado
@@ -177,15 +177,25 @@ const keyOf = (ctx, ns, p) => `${ctx.id}|${p ? p.id : `*${ns}`}`;
 export const answers = (ctx, ns, p) => runs.get(keyOf(ctx, ns, p));
 
 /** Mostra o que vai ser enviado e para quem. Nada sai antes do clique em Enviar.
- *  compose(ids): o texto, com as partes marcadas; field: o que a pessoa pode escrever; onSend({ to, text, said, hide }). */
-function review({ ctx, title, over, compose, parts = [], notes = [], field, onSend }) {
+ *  compose(ids): o texto, com as partes marcadas; field: o que a pessoa pode escrever; onSend({ to, text, said, hide }).
+ *  scope: { text, label, run } diz o que foi lido e como ler outra coisa; moved(pergunta) devolve como ler de novo, se ela pedir outro alvo. */
+function review({ ctx, title, over, compose, parts = [], notes = [], field, scope, moved = () => null, notice, onSend }) {
   const list = agents.filter((a) => a.on), { el: msg, say } = status(), last = store.get('aiPicked', []), picked = list.filter((a) => last.includes(a.id)), start = picked.length ? picked : list;
   const boxes = list.map((a) => [a, h('input', { type: 'checkbox', checked: start.includes(a), onchange: () => draw() })]);
   const chosen = () => boxes.filter(([, b]) => b.checked).map(([a]) => a);
   const text = h('textarea.yaml', { spellcheck: false, ariaLabel: 'Texto que será enviado' }), extra = h('textarea', { rows: 2, ariaLabel: field.label, value: field.value ?? '', placeholder: field.placeholder, maxLength: 4000 });
   const sure = h('input', { type: 'checkbox' }), sureLabel = h('span'), sureBox = h('label.sure', null, sure, sureLabel), go = h('button.primary', { type: 'button' });
-  const size = h('span.dim'), found = h('p.dim');
-  let ips, edited = false;
+  const size = h('span.dim'), found = h('p.dim'), again = h('button', { type: 'button', hidden: !scope?.run, onclick: () => reread(scope.run) }, scope?.label);
+  let ips, edited = false, busy = false;
+  /** run(signal, pergunta) lê o cluster de novo e abre outra janela no lugar desta. */
+  async function reread(run) {
+    const ac = new AbortController(), stop = () => ac.abort();
+    store.set('aiPicked', chosen().map((a) => a.id));
+    busy = true; draw(); $('#dlg').addEventListener('close', stop, { once: true });
+    try { await run(ac.signal, extra.value.trim()); } catch (e) { if (!ac.signal.aborted) say(e.message); }
+    $('#dlg').removeEventListener('close', stop); busy = false; draw();
+  }
+  extra.onchange = () => { const run = !busy && moved(extra.value); if (run) reread(run); };
   const on = parts.map((p) => [p, h('input', { type: 'checkbox', checked: p.on, onchange: () => {
     if (edited) { sure.checked = false; say('Montei o texto de novo, e o que você tinha apagado ou mudado nele voltou. Confira antes de enviar.', 'note'); }
     fill();
@@ -201,11 +211,15 @@ function review({ ctx, title, over, compose, parts = [], notes = [], field, onSe
     const to = chosen(), out = [...new Set(to.filter((a) => !a.local).map((a) => a.host))], risky = ctx.env === 'prod' || !ctx.env;
     sureBox.hidden = !out.length || !risky;
     sureLabel.textContent = `${ctx.env === 'prod' ? 'Este cluster é de produção.' : 'O nome deste cluster não diz se ele é de produção.'} Conferi o texto e ele pode ir para ${out.join(', ')}.`;
-    go.disabled = !to.length; go.textContent = to.length > 1 ? `Enviar para ${to.length} agentes` : to.length ? `Enviar para ${to[0].name}` : 'Escolha um agente';
+    for (const el of [extra, again]) el.disabled = busy;
+    go.disabled = busy || !to.length; go.textContent = busy ? 'Lendo o cluster…' : to.length > 1 ? `Enviar para ${to.length} agentes` : to.length ? `Enviar para ${to[0].name}` : 'Escolha um agente';
     size.textContent = `${plural(text.value.length, 'caractere', 'caracteres').replace(/\d+/, (n) => Number(n).toLocaleString('pt-BR'))}, cerca de ${(Math.ceil(text.value.length / 3.5 / 100) / 10).toLocaleString('pt-BR')} mil tokens por agente`;
   }
   text.oninput = () => { edited = true; draw(); };
   go.onclick = () => {
+    const run = moved(extra.value);
+    if (busy) return;
+    if (run) { reread(run); return; }
     if (field.required && !extra.value.trim()) { say('Escreva a pergunta.'); extra.focus(); return; }
     if (!sureBox.hidden && !sure.checked) { say('Marque a confirmação para enviar.'); sure.focus(); return; }
     if (!text.value.trim()) { say('Não há nada para enviar.'); return; }
@@ -217,10 +231,12 @@ function review({ ctx, title, over, compose, parts = [], notes = [], field, onSe
   frame(title, over, h('div.ask', null,
     h('fieldset', null, h('legend', null, 'Quem vai analisar'), boxes.map(([a, b]) => h('label', null, b, h('b', null, a.name), h('span', null, `${a.model} · ${a.local ? 'neste computador' : a.host}`)))),
     h('label.field', null, field.label, extra),
+    scope && h('div.rowx', null, h('span.dim', null, scope.text), again),
     on.length > 0 && h('fieldset.parts', null, h('legend', null, 'O que vai junto'), on.map(([p, b]) => h('label', null, b, h('b', null, p.title), h('span', null, `${p.text.length.toLocaleString('pt-BR')} caracteres`)))),
     notes.length > 0 && h('div.note', null, `A análise não vai considerar:\n${notes.map((n) => `• ${n}`).join('\n')}`),
     h('div', null, h('b', null, 'O que será enviado'), found), text, size),
   [msg, h('div.dfoot', null, sureBox, h('span.grow'), go)]);
+  if (notice) say(notice, 'note');
   fill(); (field.required && !extra.value ? extra : go).focus();
 }
 /** Lista de agentes em dia; sem nenhum ativo, abre o cadastro. */
@@ -242,16 +258,35 @@ export async function openAsk({ ctx, ns, now, redraw }) {
     } });
 }
 
+export const nameOf = (ref) => `${ref.kind} ${ref.ns ? `${ref.ns}/` : ''}${ref.name}`;
 const studies = []; // análises pedidas nesta página, da mais nova para a mais antiga
 /** Análises pedidas neste contexto: [{ id, title, over, question, at, el }]. */
 export const studiesOf = (ctx) => studies.filter((x) => x.ctx === ctx.id);
-/** Análise de um componente, de um namespace ou do cluster. ask: { ctx, ns, ref, over, topic, question, redraw }. */
-export async function openStudy(ask, signal) {
-  if (!await anyAgent()) return;
-  const { ctx, ns, ref, over, topic, question, redraw, onSent } = ask, survey = await api('survey', { ctx: ctx.id, ...(ref ? { gv: ref.gv, resource: ref.resource, ns: ref.ns, name: ref.name } : { ns }) }, signal);
+/** Lê os namespaces citados ou, sem nenhum, o cluster todo. */
+async function collect(ctx, spaces, signal) {
+  const read = (ns) => api('survey', { ctx: ctx.id, ns }, signal);
+  if (spaces.length < 2) return read(spaces[0]);
+  const got = await Promise.all(spaces.map((ns) => read(ns).then((survey) => ({ ns, survey }), (e) => ({ ns, error: e.message }))));
   signal?.throwIfAborted();
-  review({ ctx, title: `Análise com IA: ${topic.title}`, over, parts: survey.parts.map((p) => ({ ...p, on: startsOn(topic, p.id) })), notes: survey.notes,
-    compose: (ids) => dossier(survey, ids, { target: over, ns: ref ? ref.ns : ns, env: ctx.env }),
+  if (got.every((g) => g.error)) throw new Error(got[0].error);
+  return joinSurveys(got);
+}
+/** Análise de um componente (ref), dos namespaces citados na pergunta ou do cluster. wide: o cluster todo, mesmo com namespace citado.
+ *  ask: { ctx, here, ref, wide, topic, question, redraw, onSent }; here: o namespace aberto nas outras telas. */
+export async function openStudy(ask, signal, notice) {
+  if (!await anyAgent()) return;
+  const { ctx, here, ref, wide, topic, question, redraw, onSent } = ask, all = ref ? [] : await api('namespaces', { ctx: ctx.id }, signal).catch(() => null);
+  signal?.throwIfAborted();
+  const named = (q) => (ref ? [] : spacesIn(q, all ?? [here].filter(Boolean), !!all)), cited = named(question), spaces = wide ? [] : cited;
+  const survey = ref ? await api('survey', { ctx: ctx.id, gv: ref.gv, resource: ref.resource, ns: ref.ns, name: ref.name }, signal) : await collect(ctx, spaces, signal);
+  signal?.throwIfAborted();
+  const names = new Intl.ListFormat('pt-BR').format(cited), many = cited.length > 1, over = ref ? nameOf(ref) : spaces.length ? `${many ? 'Namespaces' : 'Namespace'} ${names}` : 'O cluster todo';
+  const other = (more, said) => (sig, q) => openStudy({ ...ask, ...more, question: q }, sig, said);
+  review({ ctx, title: `Análise com IA: ${topic.title}`, over, notice, parts: survey.parts.map((p) => ({ ...p, on: startsOn(topic, p.id) })), notes: survey.notes,
+    compose: (ids) => dossier(survey, ids, { target: over, ns: ref ? ref.ns : spaces.join(', '), env: ctx.env }),
+    scope: ref ? null : spaces.length ? { text: `Li só ${many ? 'os namespaces' : 'o namespace'} ${names}, que você citou.`, label: 'Ler o cluster todo', run: other({ wide: true }, 'Li o cluster todo. Confira o texto antes de enviar.') }
+      : cited.length ? { text: 'Li o cluster todo.', label: `Ler só ${names}`, run: other({ wide: false }, `Li só ${names}. Confira o texto antes de enviar.`) } : { text: 'Li o cluster todo. Para ver só um namespace, cite o nome dele na pergunta.' },
+    moved: (q) => (String(named(q)) === String(cited) ? null : other({ wide: false }, 'A pergunta mudou de namespace, então li o cluster de novo. Confira o texto antes de enviar.')),
     field: { label: topic.ask ? 'O que você quer saber?' : 'Quer perguntar algo?', value: question, required: topic.ask, placeholder: topic.ask ? 'Exemplo: por que os pedidos demoram mais desde ontem?' : 'Opcional. A resposta vem antes do resto da análise.' },
     onSend: ({ to, text, said, hide }) => {
       const id = crypto.randomUUID(), drop = () => { studies.splice(studies.findIndex((x) => x.id === id), 1); };

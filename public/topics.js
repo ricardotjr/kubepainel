@@ -15,3 +15,28 @@ export const TOPICS = [
 /** ref: o componente, ou nulo para o namespace ou o cluster. */
 export const topicsFor = (ref) => { const kind = !ref ? 'area' : hasPods(ref) ? 'pods' : isNode(ref) ? 'node' : 'outro'; return TOPICS.filter((t) => t.where.includes(kind)); };
 export const startsOn = (topic, part) => !topic.parts || topic.parts.includes(part);
+
+const EXCEPT = /^(?:menos|exceto|salvo|tirando|sem|ignor\p{L}*|desconsider\p{L}*)$/u, GLUE = new Set('o os a as e ou em no nos na nas do dos da de contar olhar considerar namespace namespaces chamado'.split(' '));
+const NOT_NAME = new Set('que com tem todo todos inteiro mais atual selecionado'.split(' '));
+/** Namespaces citados em uma pergunta, na ordem. "Menos o kube-system" não conta como citação. names: os que se conhece; all: se são todos.
+ *  Quem não pode listar os namespaces cita o seu como "namespace loja". */
+export function spacesIn(question, names, all = true) {
+  const text = question.toLowerCase(), known = new Set(names), found = new Set();
+  if (/\b(?:todos(?: os)?|demais|outros) namespaces\b|\bcluster (?:todo|inteiro)\b|\btodo o cluster\b/.test(text)) return [];
+  let skip = false, after = false; // depois de "menos"; depois de "namespace"
+  for (const word of (text.match(/[\p{L}\d-]+/gu) ?? []).map((w) => w.replace(/^-+|-+$/g, ''))) {
+    if (known.has(word) || (!all && after && /^[a-z0-9-]+$/.test(word) && !GLUE.has(word) && !NOT_NAME.has(word))) { if (!skip) found.add(word); after = false; continue; }
+    if (EXCEPT.test(word)) skip = true; else if (!GLUE.has(word)) skip = false;
+    after = /^namespaces?$/.test(word) || (after && GLUE.has(word));
+  }
+  return [...found];
+}
+/** Junta a coleta de vários namespaces em uma só. got: [{ ns, survey }], ou { ns, error } do que não deu para ler. */
+export function joinSurveys(got) {
+  const parts = new Map(), notes = new Map();
+  for (const { ns, survey, error } of got) {
+    for (const n of error ? [error] : survey.notes) notes.set(n, [...(notes.get(n) ?? []), ns]);
+    for (const p of survey?.parts ?? []) parts.set(p.id, { ...p, text: `${parts.has(p.id) ? `${parts.get(p.id).text}\n\n` : ''}--- namespace ${ns} ---\n${p.text}` });
+  }
+  return { at: got.find((g) => g.survey).survey.at, parts: [...parts.values()], notes: [...notes].map(([n, on]) => (on.length === got.length ? n : `${on.join(', ')}: ${n}`)) };
+}

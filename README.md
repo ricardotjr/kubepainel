@@ -200,9 +200,9 @@ A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pr
 
 **Pedir uma análise:**
 
-1. Abra **Análises com IA**, no alto do menu, e escolha o alvo: o namespace selecionado, o cluster todo ou um Deployment, StatefulSet, DaemonSet ou CronJob. Para qualquer outro componente, abra-o e clique em **Analisar com IA**.
-2. Escolha o tipo e, se quiser, escreva uma pergunta.
-3. Clique em **Montar o texto**. O painel lê o cluster e mostra o que seria enviado. Desmarque partes, edite o texto e escolha os agentes.
+1. Abra **Análises com IA**, no alto do menu. Para analisar um componente, abra-o e clique em **Analisar com IA**.
+2. Escolha o tipo e, se quiser, escreva uma pergunta. A análise olha o cluster todo; cite um ou mais namespaces na pergunta para olhar só eles, como em "por que o namespace loja está lento?".
+3. Clique em **Montar o texto**. O painel lê o cluster e mostra o que seria enviado. A janela diz se ele leu o cluster todo ou só os namespaces citados, e permite trocar. Desmarque partes, edite o texto e escolha os agentes.
 4. Envie. As respostas aparecem lado a lado.
 
 | Tipo | O que responde |
@@ -222,7 +222,9 @@ Limites:
 
 - O consumo é o do momento, sem histórico. O log são as últimas 1.500 linhas de até 3 pods, resumidas nos erros que se repetem e no fim do log.
 - O que não pôde ser lido, por falta de permissão ou de metrics-server, aparece na janela e vai escrito no texto, para o agente não tratar como inexistente.
-- Textos muito grandes são cortados, e o corte fica escrito.
+- Textos muito grandes são cortados, e o corte fica escrito. Em um cluster grande, cite o namespace para ter todos os detalhes dele.
+- Com um nome de namespace que também é palavra comum, como `default`, a pergunta pode ser entendida como citação. **Ler o cluster todo**, na janela, desfaz isso.
+- Quem não pode listar os namespaces precisa escrever a palavra antes do nome, como em "namespace loja".
 
 O que sai do computador:
 

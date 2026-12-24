@@ -37,7 +37,7 @@ function lineText(items, max) {
 
 const recent = (data) => data.timeline.filter((i) => Date.parse(i.last) >= Date.parse(data.at) - HOURS * 3_600_000);
 // O nome do cluster não entra em nenhum texto.
-const head = (at, { ns = '', env = '' } = {}) => [`Situação em ${time(at)}. Horários no fuso ${zone(at)}, menos os escritos no log pela aplicação. Ambiente: ${ENV[env] ?? 'não informado'}. ${ns ? `Namespace: ${ns}.` : 'Todos os namespaces.'}`, ''];
+const head = (at, { ns = '', env = '' } = {}) => [`Situação em ${time(at)}. Horários no fuso ${zone(at)}, menos os escritos no log pela aplicação. Ambiente: ${ENV[env] ?? 'não informado'}. ${ns ? `${ns.includes(',') ? 'Namespaces' : 'Namespace'}: ${ns}.` : 'Todos os namespaces.'}`, ''];
 
 /** Todos os problemas e a linha do tempo de uma resposta de /api/incidents. */
 export function overview(data) {

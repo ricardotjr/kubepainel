@@ -215,6 +215,7 @@ function selectKind(k) {
   $('#warnOnly').hidden = k !== EVENTS;
   $('#wide').parentElement.hidden = isView(k);
   for (const el of [$('#rowFilter'), $('#auto').parentElement, $('#reload')]) el.hidden = k === ANALYSES; // esta tela não é uma lista e não muda sozinha
+  $('#nsBtn').hidden = k === ANALYSES; // nela, o namespace vai na pergunta
   $('#auto').parentElement.title = k === CLUSTER ? 'Atualizar a cada 30 segundos' : k === INCIDENTS ? 'Analisar de novo a cada 30 segundos, ou a cada minuto com todos os namespaces' : 'Atualizar a cada 5 segundos';
   drawKinds(); saveHash(); loadList();
 }
@@ -334,7 +335,7 @@ function drawCluster() {
 }
 function drawAnalyses() {
   $('#count').textContent = '';
-  paint(analysesView({ ctx: S.ctx, ns: S.ns, kinds: S.kinds, redraw: () => { if (S.kind === ANALYSES) drawList(); } }));
+  paint(analysesView({ ctx: S.ctx, ns: S.ns, redraw: () => { if (S.kind === ANALYSES) drawList(); } }));
 }
 function jump(e) {
   const k = findKind(S.kinds, e);
@@ -415,7 +416,7 @@ function openDetail(row, tab, k = S.kind, opts = {}) {
   const d = $('#detail');
   d.replaceChildren(h('div.dhead', null, h('div', null, h('span.dim', null, `${k.kind}${base.ns ? ` · ${base.ns}` : ''}`), h('h2', null, row.name)), h('span.grow'),
     defined && h('button.primary', { onclick: () => { closeDetail(); selectKind(defined); } }, `Ver ${defined.kind}`),
-    h('button.withai', { hidden: !aiReady(), onclick: () => { aimAt({ ctx: base.ctx, scope: S.ns, ref: { kind: k.kind, gv: base.gv, resource: base.resource, ns: base.ns, name: base.name } }); closeDetail(); selectKind(ANALYSES); } }, 'Analisar com IA'),
+    h('button.withai', { hidden: !aiReady(), onclick: () => { aimAt({ ctx: base.ctx, ref: { kind: k.kind, gv: base.gv, resource: base.resource, ns: base.ns, name: base.name } }); closeDetail(); selectKind(ANALYSES); } }, 'Analisar com IA'),
     h('button', { onclick: () => copy(row.name) }, 'Copiar nome'), h('button', { onclick: () => d.classList.toggle('max') }, 'Expandir'), h('button', { ariaLabel: 'Fechar', onclick: () => { closeDetail(); saveHash(); drawList(); } }, '✕')), tabBar, pane);
   d.hidden = false;
   const show = (t) => {

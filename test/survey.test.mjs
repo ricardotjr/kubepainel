@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cap, matches, ownerOf, pickLog, tidy } from '../lib/survey.mjs';
 import { PROMPTS, instructions } from '../lib/prompts.mjs';
-import { TOPICS, hasPods, startsOn, topicsFor } from '../public/topics.js';
+import { TOPICS, hasPods, joinSurveys, spacesIn, startsOn, topicsFor } from '../public/topics.js';
 import { toYAML } from '../public/yaml.js';
 
 test('selector combina com as labels como no Kubernetes', () => {
@@ -64,4 +64,24 @@ test('a pergunta entra nas instruções, separada dos dados do cluster', () => {
   assert.throws(() => instructions('geral', 'x'.repeat(4001)), /grande demais/);
   for (const mode of [undefined, 'testar', 'constructor', 'nada']) assert.throws(() => instructions(mode, 'x'), /inválido/);
   assert.throws(() => instructions('geral', { a: 1 }), /inválido/);
+});
+test('o namespace citado na pergunta vira o alvo', () => {
+  const names = ['default', 'kube-system', 'loja', 'loja-dev', 'pagamentos'];
+  for (const [q, want] of [
+    ['', []], ['o que está pior hoje?', []], ['por que o Loja está lento?', ['loja']], ['namespace loja', ['loja']], ['olhe "loja-dev", por favor', ['loja-dev']], ['pagamentos e loja: compare', ['pagamentos', 'loja']],
+    ['http://carrinho.loja.svc:80 não responde', ['loja']], ['lojas e lojão', []], ['tudo menos o kube-system', []], ['analise sem contar o kube-system e o default', []], ['loja, exceto o que vem de pagamentos', ['loja', 'pagamentos']],
+    ['há pods sem memória no namespace loja?', ['loja']], ['compare loja com todos os namespaces', []], ['olhe todo o cluster, principalmente loja', []], ['loja e mais loja', ['loja']],
+  ]) assert.deepEqual(spacesIn(q, names), want, q);
+});
+test('quem não pode listar os namespaces ainda consegue citar o seu', () => {
+  for (const [q, want] of [['erros no namespace time-a', ['time-a']], ['no namespace do time-a tem erro?', ['time-a']], ['o namespace que mais usa CPU', []], ['o namespace está lento', []], ['o time-b caiu', []], ['a loja caiu', ['loja']]]) assert.deepEqual(spacesIn(q, ['loja'], false), want, q);
+  assert.deepEqual(spacesIn('erros no namespace time-a', ['loja']), [], 'com a lista completa, só vale o que existe');
+});
+test('pergunta enorme não trava', () => { const at = Date.now(); spacesIn('namespace menos o '.repeat(50_000), ['loja'], false); spacesIn('-'.repeat(200_000), ['loja']); assert.ok(Date.now() - at < 1000); });
+test('vários namespaces viram um texto só, com o nome de cada um', () => {
+  const survey = (text, notes) => ({ at: '2026-01-02T03:04:05Z', notes, parts: [{ id: 'rede', title: 'Rede', text }] });
+  const r = joinSurveys([{ ns: 'a', survey: survey('svc-a', ['sem métricas', 'só em a']) }, { ns: 'b', survey: survey('svc-b', ['sem métricas']) }]);
+  assert.deepEqual(r.parts, [{ id: 'rede', title: 'Rede', text: '--- namespace a ---\nsvc-a\n\n--- namespace b ---\nsvc-b' }]);
+  assert.deepEqual(r.notes, ['sem métricas', 'a: só em a']);
+  assert.deepEqual(joinSurveys([{ ns: 'a', survey: survey('x', []) }, { ns: 'b', error: 'sem permissão' }]).notes, ['b: sem permissão']);
 });
