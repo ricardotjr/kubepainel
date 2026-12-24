@@ -1,0 +1,26 @@
+version: 2
+updates:
+  # Atualiza as GitHub Actions (mantendo o SHA fixado e o comentário de versão)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  # Atualiza dependências do package.json / package-lock.json
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      minor-e-patch:
+        update-types:
+          - "minor"
+          - "patch"
