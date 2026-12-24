@@ -1,0 +1,26 @@
+name: Sugerir melhoria ou funcionalidade
+description: Proponha uma nova funcionalidade ou melhoria para o Kubepainel
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qual problema ou necessidade essa ideia resolve?
+      placeholder: "Ex: Hoje preciso fazer X manualmente toda vez que..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solucao
+    attributes:
+      label: Solução proposta
+      description: Como você imagina que isso deveria funcionar no app?
+    validations:
+      required: true
+
+  - type: textarea
+    id: contexto
+    attributes:
+      label: Contexto adicional (opcional)
+      description: Prints, referências ou alternativas que você já considerou.
