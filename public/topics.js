@@ -16,13 +16,15 @@ export const TOPICS = [
 export const topicsFor = (ref) => { const kind = !ref ? 'area' : hasPods(ref) ? 'pods' : isNode(ref) ? 'node' : 'outro'; return TOPICS.filter((t) => t.where.includes(kind)); };
 export const startsOn = (topic, part) => !topic.parts || topic.parts.includes(part);
 
+/** A pergunta pede o cluster todo, com todas as letras. */
+export const wantsAll = (question) => /\b(?:todos(?: os)?|demais|outros) namespaces\b|\bcluster (?:todo|inteiro)\b|\btodo o cluster\b/i.test(question);
 const EXCEPT = /^(?:menos|exceto|salvo|tirando|sem|ignor\p{L}*|desconsider\p{L}*)$/u, GLUE = new Set('o os a as e ou em no nos na nas do dos da de contar olhar considerar namespace namespaces chamado'.split(' '));
 const NOT_NAME = new Set('que com tem todo todos inteiro mais atual selecionado'.split(' '));
 /** Namespaces citados em uma pergunta, na ordem. "Menos o kube-system" não conta como citação. names: os que se conhece; all: se são todos.
  *  Quem não pode listar os namespaces cita o seu como "namespace loja". */
 export function spacesIn(question, names, all = true) {
   const text = question.toLowerCase(), known = new Set(names), found = new Set();
-  if (/\b(?:todos(?: os)?|demais|outros) namespaces\b|\bcluster (?:todo|inteiro)\b|\btodo o cluster\b/.test(text)) return [];
+  if (wantsAll(question)) return [];
   let skip = false, after = false; // depois de "menos"; depois de "namespace"
   for (const word of (text.match(/[\p{L}\d-]+/gu) ?? []).map((w) => w.replace(/^-+|-+$/g, ''))) {
     if (known.has(word) || (!all && after && /^[a-z0-9-]+$/.test(word) && !GLUE.has(word) && !NOT_NAME.has(word))) { if (!skip) found.add(word); after = false; continue; }

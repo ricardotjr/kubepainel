@@ -81,13 +81,10 @@ const INCIDENTS = ['Diagnóstico do namespace selecionado: o que está quebrado,
 
 const CLUSTER = ['CPU e memória que cada nó, o control plane e os pods estão usando agora, contra o que existe. Vale para o cluster inteiro.', 'Ver se falta máquina, qual nó está cheio e quem mais consome. Depende do metrics-server instalado no cluster.'];
 
-const ANALYSES = ['Pede a um ou mais agentes de IA uma análise de um componente, de um namespace ou do cluster: segurança, consumo, confiabilidade, erros no log ou o que você perguntar.', 'Ter uma segunda opinião antes de mudar algo. Cite um namespace na pergunta para analisar só ele. Você vê e edita o texto antes de ele ser enviado.'];
-
 /** { title, what, use } de um tipo ou de uma tela; sem tipo, a ajuda de Eventos. */
 export function helpFor(k) {
   if (k === 'incidents!') return { title: 'Incidentes', what: INCIDENTS[0], use: INCIDENTS[1] };
   if (k === 'cluster!') return { title: 'Uso do cluster', what: CLUSTER[0], use: CLUSTER[1] };
-  if (k === 'analyses!') return { title: 'Análises com IA', what: ANALYSES[0], use: ANALYSES[1] };
   if (!k || k === 'events!') return { title: 'Eventos', what: EVENTS[0], use: EVENTS[1] };
   if (isCustom(k)) return { title: k.kind, what: `Tipo criado por CRD, da API ${apiGroup(k)}.`, use: 'Depende do projeto ou produto que o instalou. A descrição dos campos fica no manifesto da CRD.' };
   const [what, use] = HELP[k.kind] ?? [`Tipo nativo do Kubernetes, da API ${k.gv}.`, 'Consulte a documentação oficial do Kubernetes.'];

@@ -15,6 +15,7 @@ import { kubectl, ready, retry, status } from './lib/kubectl.mjs';
 import { stringify } from './lib/json.mjs';
 import * as pending from './lib/pending.mjs';
 import * as agents from './lib/agents.mjs';
+import * as chats from './lib/chats.mjs';
 import { PROVIDERS, complete, models } from './lib/ai.mjs';
 import { FILE as VAULT, vault } from './lib/vault.mjs';
 import { PROMPTS, instructions } from './lib/prompts.mjs';
@@ -83,7 +84,9 @@ async function kinds(ctx, refresh) {
 
 const GET = {
   '/api/kubectl': () => status(),
-  '/api/ai': () => ({ providers: PROVIDERS, agents: agents.list(), file: agents.FILE, vault: { ...vault.status(), file: VAULT } }),
+  '/api/ai': () => ({ providers: PROVIDERS, agents: agents.list(), file: agents.FILE, vault: { ...vault.status(), file: VAULT }, chats: chats.count() }),
+  '/api/ai/chats': () => chats.list(),
+  '/api/ai/chat': (q) => chats.read(q.id),
   '/api/contexts': async () => ({ ...await listContexts(), stale: codeStamp() !== startedWith }),
   '/api/forwards': () => listForwards(),
   '/api/pending': () => pending.list(),
@@ -212,6 +215,8 @@ const POST = {
   '/api/ai/toggle': (b) => agents.toggle(b.id, b.on),
   '/api/ai/remove': (b) => agents.remove(b.id),
   '/api/ai/vault': (b) => agents.safe(b),
+  '/api/ai/chat/save': async (b) => chats.save(b.chat),
+  '/api/ai/chat/remove': async (b) => (b.all === true ? chats.removeAll() : chats.remove(b.id)),
   '/api/ai/models': async (b, gone) => models(await agents.draft(b), gone),
   '/api/ai/test': async (b, gone) => complete(await agents.draft(b), { system: PROMPTS.testar, text: 'ok?' }, gone),
   '/api/ai/ask': async (b, gone) => {
