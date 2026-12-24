@@ -172,7 +172,7 @@ const GET = {
   '/api/survey': (q, ctx) => {
     if (q.name) return survey(ctx, refOf(q));
     if (q.ns && !NAME.test(q.ns)) throw bad('Namespace inválido');
-    return survey(ctx, { ns: q.ns || '' });
+    return survey(ctx, { ns: q.ns || '' }, { logs: q.logs === '1' });
   },
   '/api/events': async (q, ctx) => {
     if (!q.name) {

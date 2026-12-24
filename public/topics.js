@@ -3,18 +3,34 @@ const PODS = new Set(['pods', 'deployments', 'statefulsets', 'daemonsets', 'repl
 export const hasPods = (ref) => PODS.has(ref.resource) && /^(v1|apps\/|batch\/)/.test(ref.gv);
 const isNode = (ref) => ref.gv === 'v1' && ref.resource === 'nodes';
 
-/** parts: as que vêm marcadas; sem isso, todas. where: 'area' (namespace ou cluster), 'pods' (o que tem pods), 'node' ou 'outro'. */
+/** parts: as que vêm marcadas; sem isso, as de uso geral. where: 'area' (namespace ou cluster), 'pods' (o que tem pods), 'node' ou 'outro'. group: onde aparece na lista do chat. */
+const [NOW, BASE, REVIEW] = ['O que está falhando', 'Infraestrutura', 'Revisão'];
 export const TOPICS = [
-  { id: 'geral', title: 'Revisão geral', what: 'O que está falhando, o que é arriscado e o que melhorar.', where: ['area', 'pods', 'node', 'outro'] },
-  { id: 'desempenho', title: 'Consumo e tamanho', what: 'Se requests, limits e réplicas combinam com o uso de CPU e memória.', where: ['area', 'pods', 'node'], parts: ['tamanho', 'consumo', 'regras', 'manifesto', 'ligados', 'pods', 'eventos'] },
-  { id: 'seguranca', title: 'Segurança', what: 'Privilégios, permissões na API, exposição na rede e credenciais fora de Secret.', where: ['area', 'pods', 'outro'], parts: ['workloads', 'acesso', 'rede', 'manifesto', 'ligados'] },
-  { id: 'confiabilidade', title: 'Confiabilidade', what: 'Se aguenta queda de pod, manutenção de nó e troca de versão.', where: ['area', 'pods'], parts: ['workloads', 'problemas', 'regras', 'rede', 'manifesto', 'ligados', 'pods', 'eventos'] },
+  { id: 'pods', group: NOW, title: 'Pods com erro', what: 'Quais caem, não iniciam ou não ficam prontos, e por quê.', where: ['area'], parts: ['falhando', 'problemas'] },
+  { id: 'falhas', group: NOW, title: 'Falhas nas aplicações', what: 'Os erros que se repetem no log das apps e o que causa cada um.', where: ['area'], parts: ['erros', 'falhando', 'problemas'] },
+  { id: 'mudancas', group: NOW, title: 'Mudanças recentes', what: 'O que mudou em 7 dias e o que começou a falhar depois.', where: ['area'], parts: ['mudancas', 'falhando'] },
+  { id: 'jobs', group: NOW, title: 'Jobs e CronJobs', what: 'Tarefas agendadas que falham, atrasam ou estão suspensas.', where: ['area'], parts: ['jobs', 'falhando'] },
+  { id: 'nos', group: BASE, title: 'Nós e capacidade', what: 'Nós com problema ou cheios, e se ainda cabe mais carga.', where: ['area'], parts: ['nos', 'consumo'] },
+  { id: 'rede', group: BASE, title: 'Rede e exposição', what: 'Services sem pod, Ingress quebrado e o que está aberto para fora.', where: ['area'], parts: ['rede', 'falhando'] },
+  { id: 'volumes', group: BASE, title: 'Volumes', what: 'Discos sem uso, pedidos parados e risco de perder dados.', where: ['area'], parts: ['volumes'] },
+  { id: 'geral', group: REVIEW, title: 'Revisão geral', what: 'O que está falhando, o que é arriscado e o que melhorar.', where: ['area', 'pods', 'node', 'outro'] },
+  { id: 'desempenho', group: REVIEW, title: 'Consumo e tamanho', what: 'Se requests, limits e réplicas combinam com o uso de CPU e memória.', where: ['area', 'pods', 'node'], parts: ['tamanho', 'consumo', 'regras', 'manifesto', 'ligados', 'pods', 'eventos'] },
+  { id: 'seguranca', group: REVIEW, title: 'Segurança', what: 'Privilégios, permissões na API, exposição na rede e credenciais fora de Secret.', where: ['area', 'pods', 'outro'], parts: ['workloads', 'acesso', 'rede', 'manifesto', 'ligados'] },
+  { id: 'confiabilidade', group: REVIEW, title: 'Confiabilidade', what: 'Se aguenta queda de pod, manutenção de nó e troca de versão.', where: ['area', 'pods'], parts: ['workloads', 'problemas', 'regras', 'rede', 'manifesto', 'ligados', 'pods', 'eventos'] },
+  { id: 'sobras', group: REVIEW, title: 'O que não está em uso', what: 'Candidatos a limpeza: apps em zero, discos, Services e Jobs antigos.', where: ['area'], parts: ['sobras'] },
   { id: 'logs', title: 'Erros no log', what: 'Quais erros se repetem, qual causa os outros e onde está o problema.', where: ['pods'], parts: ['log', 'pods', 'eventos', 'manifesto'] },
   { id: 'livre', title: 'Pergunta livre', what: 'Só a resposta para o que você perguntar.', where: ['area', 'pods', 'node', 'outro'], ask: true },
 ];
+/** Partes de um assunto só. Fora das análises que as pedem, vêm marcadas apenas se a pergunta tocar no assunto. */
+const ONLY = {
+  erros: /\blogs?\b|\berros?\b|\bfalh|exce[pç]|exception/i, jobs: /\b(?:cron)?jobs?\b|agendad|\bcron\b/i, volumes: /\bvolumes?\b|\bdiscos?\b|\bpvcs?\b|\bpvs?\b|storage|armazenam/i,
+  nos: /(?<!\p{L})nós?(?!\p{L})|\bnos do cluster\b|\bnodes?\b|capacidade|\bcabe/iu, sobras: /sem uso|n[ãa]o us|sobra|limpe?|limpar|[óo]rf[ãa]|parad[ao]s? h[áa]/i, mudancas: /\bmud(?:ou|an|ar)|deploy|rollout|vers(?:[ãa]o|[õo]es)|\bontem\b|\bhoje\b|\bdepois d/i,
+};
 /** ref: o componente, ou nulo para o namespace ou o cluster. */
 export const topicsFor = (ref) => { const kind = !ref ? 'area' : hasPods(ref) ? 'pods' : isNode(ref) ? 'node' : 'outro'; return TOPICS.filter((t) => t.where.includes(kind)); };
-export const startsOn = (topic, part) => !topic.parts || topic.parts.includes(part);
+export const startsOn = (topic, part, question = '') => (topic?.parts ? topic.parts.includes(part) : !Object.hasOwn(ONLY, part) || ONLY[part].test(question));
+/** Ler o log de várias aplicações demora mais, então só acontece quando faz falta. */
+export const needsLogs = (topic, question) => (topic ? !!topic.parts?.includes('erros') : ONLY.erros.test(question));
 
 /** A pergunta pede o cluster todo, com todas as letras. */
 export const wantsAll = (question) => /\b(?:todos(?: os)?|demais|outros) namespaces\b|\bcluster (?:todo|inteiro)\b|\btodo o cluster\b/i.test(question);

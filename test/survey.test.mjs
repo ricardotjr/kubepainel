@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ownerOf } from '../lib/sizing.mjs';
 import { cap, matches, pickLog, tidy } from '../lib/survey.mjs';
 import { PROMPTS, instructions } from '../lib/prompts.mjs';
-import { TOPICS, hasPods, joinSurveys, spacesIn, startsOn, topicsFor } from '../public/topics.js';
+import { TOPICS, hasPods, joinSurveys, needsLogs, spacesIn, startsOn, topicsFor } from '../public/topics.js';
 import { toYAML } from '../public/yaml.js';
 
 test('selector combina com as labels como no Kubernetes', () => {
@@ -55,7 +55,16 @@ test('todo tipo de análise tem instruções, e cada alvo oferece os que fazem s
   assert.ok(!ids(null).includes('logs')); assert.ok(ids({ gv: 'apps/v1', resource: 'deployments' }).includes('logs'));
   assert.deepEqual(ids({ gv: 'v1', resource: 'nodes' }), ['geral', 'desempenho', 'livre']);
   assert.ok(hasPods({ gv: 'v1', resource: 'services' })); assert.ok(!hasPods({ gv: 'exemplo.com/v1', resource: 'services' }));
-  assert.ok(startsOn(TOPICS[0], 'qualquer')); assert.ok(!startsOn(TOPICS.find((t) => t.id === 'logs'), 'acesso'));
+  const by = (id) => TOPICS.find((t) => t.id === id), NEW = ['pods', 'falhas', 'mudancas', 'jobs', 'nos', 'rede', 'volumes', 'sobras'];
+  assert.deepEqual(NEW.filter((id) => !ids(null).includes(id) || ids({ gv: 'apps/v1', resource: 'deployments' }).includes(id)), [], 'as novas valem para o cluster ou namespaces');
+  for (const t of topicsFor(null)) assert.ok(t.ask || t.group, `${t.id} aparece em um grupo da lista`);
+  assert.ok(startsOn(by('geral'), 'qualquer') && !startsOn(by('geral'), 'sobras')); assert.ok(startsOn(by('sobras'), 'sobras')); assert.ok(!startsOn(TOPICS.find((t) => t.id === 'logs'), 'acesso'));
+});
+test('pergunta livre leva o assunto que ela cita, e só então lê o log das aplicações', () => {
+  for (const [q, part] of [['quais apps têm erro no log?', 'erros'], ['algum cronjob falhou?', 'jobs'], ['tem disco sobrando?', 'volumes'], ['os nós aguentam mais carga?', 'nos'], ['o que mudou ontem?', 'mudancas'], ['o que está sem uso?', 'sobras']]) assert.ok(startsOn(null, part, q), q);
+  for (const part of ['erros', 'jobs', 'volumes', 'nos', 'mudancas', 'sobras']) assert.ok(!startsOn(null, part, 'por que o carrinho está lento no namespace loja?'), part);
+  assert.ok(startsOn(null, 'workloads', 'x')); assert.ok(startsOn(null, 'falhando', 'x'));
+  assert.deepEqual([needsLogs(TOPICS.find((t) => t.id === 'falhas'), ''), needsLogs(TOPICS.find((t) => t.id === 'geral'), 'erro no log'), needsLogs(null, 'há falhas?'), needsLogs(null, 'quem usa mais CPU?')], [true, false, true, false]);
 });
 test('a pergunta entra nas instruções, separada dos dados do cluster', () => {
   assert.equal(instructions('geral'), PROMPTS.geral);

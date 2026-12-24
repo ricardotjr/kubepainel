@@ -233,14 +233,29 @@ Bom saber:
 
 **Tipos de análise:**
 
+No cluster todo, ou em um namespace que você citar na pergunta:
+
 | Tipo | O que responde |
 | --- | --- |
+| **O que está falhando** | |
+| Pods com erro | quais caem, não iniciam ou não ficam prontos, e por quê |
+| Falhas nas aplicações | os erros que se repetem no log das apps e o que causa cada um |
+| Mudanças recentes | o que mudou em 7 dias e o que começou a falhar depois |
+| Jobs e CronJobs | tarefas agendadas que falham, atrasam ou estão suspensas |
+| **Infraestrutura** | |
+| Nós e capacidade | nós com problema ou cheios, e se ainda cabe mais carga (só no cluster todo) |
+| Rede e exposição | Services sem pod, Ingress quebrado e o que está aberto para fora |
+| Volumes | discos sem uso, pedidos parados e risco de perder dados |
+| **Revisão** | |
 | Revisão geral | o que está falhando, o que é arriscado e o que melhorar |
 | Consumo e tamanho | se requests, limits e réplicas combinam com o uso de CPU e memória |
 | Segurança | privilégios, permissões na API, exposição na rede e credenciais fora de Secret |
 | Confiabilidade | se aguenta queda de pod, manutenção de nó e troca de versão |
-| Erros no log | quais erros se repetem e qual causa os outros (só para o que tem pods) |
-| Pergunta livre | só o que você perguntar |
+| O que não está em uso | candidatos a limpeza: apps em zero, discos, Services e Jobs antigos |
+
+Em um componente aberto, aparecem as que valem para ele: Revisão geral, Consumo e tamanho, Segurança, Confiabilidade e **Erros no log**, que lê o log dos pods dele.
+
+Na **pergunta livre**, o painel junta os dados de uso geral e mais os do assunto que você citar, como jobs, volumes, nós ou mudanças. Se a pergunta falar de log, erro ou falha, ele também lê o log das aplicações.
 
 **Incidentes:** na tela Incidentes, use **Analisar com IA** em um problema, ou **Analisar tudo com IA** no alto da lista. A resposta abre no chat.
 
@@ -254,6 +269,9 @@ Bom saber:
 Limites:
 
 - O consumo é o do momento, sem histórico. O log são as últimas 1.500 linhas de até 3 pods, resumidas nos erros que se repetem e no fim do log.
+- Em **Falhas nas aplicações**, o painel lê até 12 aplicações, uma réplica de cada e 1.000 linhas: primeiro as que têm problema, depois as que mais usam CPU. O texto diz quantas ficaram de fora. No cluster todo, os namespaces do sistema não entram; para vê-los, cite o nome na pergunta.
+- O painel não mede o quanto cada disco está cheio, e não lê rotas do Istio nem da Gateway API.
+- **O que não está em uso** aponta candidatos, não uma lista para apagar: confirme com o dono antes. ConfigMaps e Secrets não entram.
 - O que não pôde ser lido, por falta de permissão ou de metrics-server, aparece na janela e vai escrito no texto, para o agente não tratar como inexistente. **Ler de novo**, no mesmo aviso, tenta outra vez. Em **Consumo e tamanho**, a falta de medição aparece em destaque.
 - Em **Consumo e tamanho**, o painel cruza uso, request e limit de cada workload antes de enviar, e manda as contas prontas: o que está perto do limite, o que já foi morto por falta de memória, o que falta e o que sobra. Cada lista traz os 15 casos de maior peso e conta o resto.
 - Textos muito grandes são cortados, e o corte fica escrito. Em um cluster grande, cite o namespace para ter todos os detalhes dele.
@@ -386,6 +404,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/incidents.mjs`, `lib/events.mjs` | leitura do cluster para a tela Incidentes e formato dos eventos |
 | `lib/diagnose.mjs`, `lib/timeline.mjs` | regras do diagnóstico e linha do tempo |
 | `lib/survey.mjs` | leitura do cluster para as análises com IA |
+| `lib/checks.mjs` | levantamentos prontos: pods com erro, jobs, volumes, nós, rede, mudanças e o que está sem uso |
 | `lib/sizing.mjs` | contas de requests, limits e HPA contra o uso, por workload |
 | `lib/ai.mjs`, `lib/prompts.mjs` | provedores de IA, formato de cada API e instruções dadas aos agentes |
 | `lib/usage.mjs` | leitura do metrics-server e soma por nó, namespace e cluster |
