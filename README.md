@@ -332,7 +332,8 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 - A tela Incidentes pede ao cluster só os metadados de ConfigMaps e Secrets, sem os valores. Quem usa `kubectl apply` deixa uma cópia do Secret em uma anotação; ela chega ao servidor do painel, na sua máquina, e é descartada sem ir para a tela.
 - Chaves de IA ficam no cofre do kubepainel, `cofre.json`, na pasta do cadastro (`~/.config/kubepainel`; no Windows, `%APPDATA%\Kubepainel`). Só a senha mestra abre esse arquivo. Ela não é gravada: quem copiar a pasta, ou um backup dela, não lê as chaves. Esquecer a senha significa cadastrar as chaves de novo e perder as conversas com a IA.
 - O cofre é nosso, e a criptografia é padrão: AES-256-GCM, com a senha passando por scrypt. Cada chave fica presa ao endereço do agente; mudar o endereço no arquivo não a leva para outro serviço.
-- Depois de aberto, o cofre fica assim até você trancar ou fechar o painel. As chaves abertas ficam só na memória.
+- Depois de aberto, o cofre fica assim até você trancar ou fechar o painel, sem prazo para expirar. Fechar é encerrar o app ou o comando no terminal: fechar só a aba do navegador, ou a janela no Mac (o app continua no Dock até `Cmd+Q`), não tranca. As chaves abertas ficam só na memória.
+- No `npm run dev`, o servidor reinicia a cada mudança no código, e o cofre continua aberto: o processo do comando guarda a chave dele na memória e a devolve ao servidor novo. `Ctrl+C` a esquece.
 - As conversas com a IA ficam em `conversas`, na mesma pasta, um arquivo por conversa, criptografadas com a chave do cofre. Sem o cofre aberto, nada é gravado. O nome do arquivo não diz nada, mas a quantidade, o tamanho e a data deles aparecem para quem vê a pasta.
 - As chaves não voltam para a tela, não aparecem em mensagens de erro e só vão para o endereço cadastrado; se ele mudar, a chave é pedida de novo.
 - As análises só leem o cluster. O que vem dele segue para a IA marcado como dado, separado da sua pergunta, para um log ou uma anotação não se passar por instrução. Isso reduz o risco, não o elimina.
@@ -356,7 +357,7 @@ Não há `npm install`: o projeto não tem dependências.
 | Comando | O que faz |
 | --- | --- |
 | `npm start` | roda o painel e mostra o link para abrir |
-| `npm run dev` | igual, e reinicia o servidor quando `server.mjs` ou `lib/` mudam, mantendo o link |
+| `npm run dev` | igual, e reinicia o servidor quando `server.mjs` ou `lib/` mudam, mantendo o link e o cofre aberto |
 | `npm test` | roda os testes (precisa do `kubectl`, mas não de um cluster) |
 | `npm run build` | gera o app do macOS e o pacote do Ubuntu amd64 |
 | `npm run build:mac` | gera só `dist/Kubepainel.app` |
@@ -367,7 +368,7 @@ Não há `npm install`: o projeto não tem dependências.
 
 ### Fazer uma mudança e gerar os apps
 
-1. Rode `npm run dev` e abra o link do terminal. Mudanças em `public/` aparecem ao recarregar a página. Com `npm start`, mudanças em `server.mjs` ou `lib/` só valem depois de reiniciar; a tela avisa quando isso falta. O reinício do servidor encerra os port-forwards abertos.
+1. Rode `npm run dev` e abra o link do terminal. Mudanças em `public/` aparecem ao recarregar a página. Com `npm start`, mudanças em `server.mjs` ou `lib/` só valem depois de reiniciar; a tela avisa quando isso falta. O reinício do servidor encerra os port-forwards abertos e descarta as alterações em memória ainda não aplicadas; o cofre continua aberto.
 2. Rode `npm test`.
 3. Rode `npm run build` e instale o que saiu em `dist/`. No Mac, encerre o app aberto com `Cmd+Q` antes de substituir.
 

@@ -32,6 +32,8 @@ const allowedHost = (h) => h === `127.0.0.1:${port}`;
 // Não é cookie porque cookies de localhost vão para qualquer porta, inclusive a de um port-forward.
 const KEY = /^\w{32,}$/.test(process.env.KUBEPAINEL_KEY ?? '') ? process.env.KUBEPAINEL_KEY : randomBytes(24).toString('hex');
 delete process.env.KUBEPAINEL_KEY; // o kubectl e seus plugins não precisam dela
+const DEV = process.env.KUBEPAINEL_DEV === '1' && !!process.send; // iniciado pelo dev.mjs
+delete process.env.KUBEPAINEL_DEV;
 const digest = (s) => createHash('sha256').update(String(s ?? '')).digest();
 const knowsKey = (given) => timingSafeEqual(digest(given), digest(KEY));
 const PUBLIC = join(import.meta.dirname, 'public');
@@ -320,6 +322,7 @@ server.on('listening', () => {
   console.log(`kubepainel em http://127.0.0.1:${port}/#key=${KEY}`);
   ready().catch(() => {}); // já começa a instalar o kubectl se ele faltar; a tela mostra o andamento
 });
+if (DEV) await vault.resume(process); // antes de atender, para a tela não pedir a senha à toa
 listen();
 
 let closing = false;
@@ -332,4 +335,5 @@ process.on('SIGINT', () => { // Ctrl+C no terminal
   console.log(`\nHá ${pending.count()} alteração(ões) em memória, ainda não aplicada(s). Ctrl+C de novo encerra e descarta.`);
 });
 for (const s of ['SIGTERM', 'SIGHUP']) process.on(s, shutdown);
+if (DEV) process.on('disconnect', shutdown); // o dev.mjs caiu
 if (IN_APP) process.stdin.on('end', shutdown).on('error', shutdown).resume(); // o app fechou ou caiu
