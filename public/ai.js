@@ -1,18 +1,24 @@
 // Agentes de IA: cadastro, cofre das chaves e a janela que mostra o que vai ser enviado. A conversa fica em chat.js. Tudo opcional.
 import { $, api, h, post, toast } from './ui.js';
 import { redact } from './brief.js';
-import { same, standard } from './talk.js';
+import { CREW, TASKS, TEAM, crewOf, outside } from './crew.js';
+import { same, signed, standard } from './talk.js';
 
-let agents = [], providers = {}, file = '', vault = {}, chats = 0, def = null, changed = () => {};
+let agents = [], providers = {}, file = '', vault = {}, chats = 0, def = null, team = null, changed = () => {};
+let uid = 0;
 const lists = new Map(); // modelos que cada agente alcança, até o cadastro ou o cofre mudar
 
 /** onChange(): chamado quando a lista de agentes muda. */
 export async function setupAi(onChange) { changed = () => { lists.clear(); onChange(); }; await refresh(); changed(); }
-export async function refresh() { ({ agents, providers, file, vault, chats = 0, standard: def } = await api('ai')); }
+export async function refresh() { ({ agents, providers, file, vault, chats = 0, standard: def, crew: team } = await api('ai')); }
 export const aiReady = () => agents.some((a) => a.on);
 export const activeAgents = () => agents.filter((a) => a.on);
+/** O orquestrador, com a equipe de agora, ou null se faltar modelo. */
+const crew = () => { const on = activeAgents(); return crewOf(on, team, standard(on, def)); };
+/** Tudo que pode responder no chat: os agentes ativos e o orquestrador. */
+export const choices = () => [...activeAgents(), crew()].filter(Boolean);
 /** Quem responde quando a conversa não escolheu ninguém, já com o modelo. */
-export const defaultAgent = () => standard(activeAgents(), def);
+export const defaultAgent = () => standard(choices(), def);
 export async function makeDefault({ id, model }) { await post('ai/default', { id, model }); await refresh(); changed(); }
 /** { models, busy, error, locked } do agente. typed: o provedor não tem lista, e o nome é digitado. */
 export const modelsOf = (a) => (providers[a.provider].noList ? { typed: true } : lists.get(a.id) ?? {});
@@ -119,15 +125,60 @@ export async function openAgents(note) {
   };
   const dlg = frame('Agentes de IA', 'Opcional, para incidentes e análises', [
     h('p.note', null, 'Com um agente ativo, aparecem o botão do chat, no canto da tela, e Analisar com IA nos incidentes e em cada componente. Sem nenhum, o kubepainel funciona igual.\nNada é enviado sozinho: você vê os dados do cluster antes de eles saírem e escolhe quem responde.\nO agente padrão responde às conversas novas. No chat, dá para trocar de modelo a qualquer momento.'),
-    ...(agents.length ? agents.map(row) : [h('div.empty', null, 'Nenhum agente cadastrado.')]), ...[vaultRow(say)].filter(Boolean)],
+    ...(agents.length ? agents.map(row) : [h('div.empty', null, 'Nenhum agente cadastrado.')]), ...[aiReady() && crewRow(say), vaultRow(say)].filter(Boolean)],
   [msg, h('div.dfoot', null, h('span.dim', null, agents.length > 0 && `Cadastro em ${file}${vault.exists ? `, chaves criptografadas em ${vault.file}` : ''}`), h('span.grow'), h('button.primary', { type: 'button', onclick: () => form() }, 'Adicionar agente'))]);
   dlg.dataset.list = '1';
   if (note) say(note, 'note okc');
 }
+/** Linha do orquestrador na lista de agentes. */
+function crewRow(say) {
+  const c = crew(), first = !!c && defaultAgent().id === CREW;
+  return h('div.agent', null, h('div', null, h('b', null, 'Orquestrador'), first && h('span.std', null, 'Padrão'),
+    h('div.dim', null, 'Divide a pergunta entre os modelos e junta as respostas'), h('div.dim', null, c ? `${signed(c.chief)} coordena · equipe${team ? '' : ' automática'}: ${c.team.map(signed).join(', ')}` : 'Precisa de dois modelos ou mais. Monte a equipe para ele aparecer no chat')),
+  c && !first && h('button', { type: 'button', title: 'As conversas novas começam com o orquestrador', onclick: async () => { try { await makeDefault(c); openAgents(); } catch (e) { say(e.message); } } }, 'Tornar padrão'),
+  h('button', { type: 'button', onclick: () => openCrew(() => openAgents()) }, 'Montar equipe'));
+}
+/** Quem coordena e quem trabalha. back: para onde o Voltar leva; sem ele, fecha. */
+export function openCrew(back) {
+  const { el: msg, say } = status(), on = activeAgents(), id = `crew${++uid}`, now = crew();
+  const leave = back ?? (() => $('#dlg').close());
+  /** Um agente e um modelo dele. A lista de modelos vem do provedor e só sugere: dá para digitar. */
+  const slot = (pick, label) => {
+    const list = h('datalist', { id: `${id}-${++uid}` }), agent = h('select', { ariaLabel: `Agente ${label}` }, on.map((a) => h('option', { value: a.id, selected: a.id === pick?.id }, a.name)));
+    const model = h('input', { type: 'text', autocomplete: 'off', spellcheck: false, autocapitalize: 'off', ariaLabel: `Modelo ${label}`, value: pick?.model ?? '' });
+    model.setAttribute('list', list.id);
+    const fill = async () => {
+      const a = on.find((x) => x.id === agent.value);
+      model.placeholder = a.model; await loadModels(a);
+      if (agent.value === a.id) list.replaceChildren(...[...new Set([a.model, ...(modelsOf(a).models ?? [])])].map((m) => h('option', { value: m })));
+    };
+    agent.onchange = () => { model.value = ''; fill(); }; fill();
+    return { els: [agent, model, list], get: () => ({ id: agent.value, model: model.value.trim() }) };
+  };
+  const chief = slot(now?.chief ?? defaultAgent(), 'que coordena'), rows = h('div.crew');
+  const count = () => { more.disabled = rows.childNodes.length >= TEAM; };
+  const add = (t) => {
+    const s = slot(t, 'da equipe'), good = h('input', { type: 'text', maxLength: 120, ariaLabel: 'No que é bom', placeholder: 'Opcional: ler logs, segurança…', value: t?.good ?? '' });
+    const row = h('div.rowx', null, s.els, good, h('button', { type: 'button', ariaLabel: 'Tirar da equipe', onclick: () => { row.remove(); count(); } }, '✕'));
+    row.read = () => ({ ...s.get(), good: good.value.trim() }); rows.append(row); count();
+  };
+  const more = h('button', { type: 'button', onclick: () => add() }, 'Adicionar modelo'), save = h('button.primary', { type: 'submit' }, 'Salvar equipe');
+  const keep = async (body) => {
+    save.disabled = true; say();
+    try { await post('ai/crew', body); await refresh(); changed(); leave(); toast('Equipe salva.'); } catch (e) { say(e.message); }
+    save.disabled = false;
+  };
+  for (const t of now?.team ?? on) add(t);
+  save.setAttribute('form', id);
+  frame('Orquestrador', 'Agentes de IA', h('form.create', { id, onsubmit: (e) => { e.preventDefault(); keep({ chief: chief.get(), team: [...rows.childNodes].map((r) => r.read()) }); } },
+    h('p.note', null, `Quem coordena divide a pergunta em até ${TASKS} tarefas, entrega cada uma a um modelo da equipe e escreve a resposta final. São vários pedidos por pergunta, então custa mais e demora mais do que um modelo só. Os dados do cluster vão para todos da lista.`),
+    h('div.f', null, h('b', null, 'Quem coordena'), h('div.rowx', null, chief.els), h('small.dim', null, 'Prefira o modelo mais capaz. Sem modelo escrito, vale o do cadastro do agente.')),
+    h('div.f', null, h('b', null, 'Equipe'), rows, h('div', null, more), h('small.dim', null, 'Diga no que cada modelo é bom, e quem coordena usa isso para escolher. O mesmo agente pode entrar mais de uma vez, com modelos diferentes.'))),
+  [msg, h('div.dfoot', null, team && h('button', { type: 'button', title: 'Todos os agentes ativos, com o modelo do cadastro', onclick: () => keep({ auto: true }) }, 'Usar equipe automática'), h('span.grow'), save)], back);
+}
 const worked = (name, r) => `${name} respondeu em ${(r.ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`;
 
 const GROUPS = [['Mais usados', ['anthropic', 'openai', 'gemini']], ['Da empresa', ['azure', 'litellm', 'other']], ['Outros serviços', ['openrouter', 'mistral', 'groq', 'deepseek', 'xai']], ['Neste computador', ['ollama', 'lmstudio']]];
-let uid = 0;
 function form(a) {
   const { el: msg, say } = status(), id = `ai${++uid}`, field = (label, el, ...more) => { el.id ||= `${id}-${label}`; return h('div.f', null, h('label.field', { htmlFor: el.id }, label), el, ...more); };
   const text = (props) => h('input', { type: 'text', autocomplete: 'off', spellcheck: false, autocapitalize: 'off', ...props });
@@ -197,7 +248,7 @@ function form(a) {
  *  known: numeração de IPs já usada na conversa, para [IP 1] continuar sendo o mesmo endereço.
  *  scope: { text, label, run } diz o que foi lido e como ler outra coisa; moved(pergunta) devolve como ler de novo, se ela pedir outro alvo. */
 export function review({ ctx, title, over, compose, parts = [], notes = [], field, scope, moved = () => null, notice, known, to: start, keep, onSend }) {
-  const { el: msg, say } = status(), list = [...start, defaultAgent(), ...activeAgents()].filter((a, i, all) => a && all.findIndex((b) => same(a, b)) === i);
+  const { el: msg, say } = status(), list = [...start, defaultAgent(), ...choices()].filter((a, i, all) => a && all.findIndex((b) => same(a, b)) === i);
   const boxes = list.map((a) => [a, h('input', { type: 'checkbox', checked: start.includes(a), onchange: () => draw() })]);
   const chosen = () => boxes.filter(([, b]) => b.checked).map(([a]) => a);
   const text = h('textarea.yaml', { spellcheck: false, ariaLabel: 'Texto que será enviado' }), extra = h('textarea', { rows: 2, ariaLabel: field.label, value: field.value ?? '', placeholder: field.placeholder, maxLength: 4000 });
@@ -224,12 +275,12 @@ export function review({ ctx, title, over, compose, parts = [], notes = [], fiel
     draw();
   }
   function draw() {
-    const to = chosen(), out = [...new Set(to.filter((a) => !a.local).map((a) => a.host))], risky = ctx.env === 'prod' || !ctx.env;
+    const to = chosen(), out = [...new Set(to.flatMap(outside))], risky = ctx.env === 'prod' || !ctx.env;
     sureBox.hidden = !out.length || !risky;
     sureLabel.textContent = `${ctx.env === 'prod' ? 'Este cluster é de produção.' : 'O nome deste cluster não diz se ele é de produção.'} Conferi o texto e ele pode ir para ${out.join(', ')}.`;
     for (const el of [extra, again]) el.disabled = busy;
     go.disabled = busy || !to.length; go.textContent = busy ? 'Lendo o cluster…' : to.length > 1 ? `Enviar para ${to.length} modelos` : to.length ? `Enviar para ${to[0].name}` : 'Escolha quem vai analisar';
-    size.textContent = `${plural(text.value.length, 'caractere', 'caracteres').replace(/\d+/, (n) => Number(n).toLocaleString('pt-BR'))}, cerca de ${(Math.ceil(text.value.length / 3.5 / 100) / 10).toLocaleString('pt-BR')} mil tokens por modelo`;
+    size.textContent = `${plural(text.value.length, 'caractere', 'caracteres').replace(/\d+/, (n) => Number(n).toLocaleString('pt-BR'))}, cerca de ${(Math.ceil(text.value.length / 3.5 / 100) / 10).toLocaleString('pt-BR')} mil tokens por modelo${to.some((x) => x.members) ? `. O Orquestrador faz até ${TASKS + 2} pedidos, cada um com parte dos dados ou com todos` : ''}`;
   }
   text.oninput = () => { edited = true; draw(); };
   go.onclick = () => {
@@ -245,7 +296,7 @@ export function review({ ctx, title, over, compose, parts = [], notes = [], fiel
     $('#dlg').close();
   };
   frame(title, over, h('div.ask', null,
-    h('fieldset', null, h('legend', null, 'Quem vai analisar'), boxes.map(([a, b]) => h('label', null, b, h('b', null, a.name), h('span', null, `${a.model} · ${a.local ? 'neste computador' : a.host}`)))),
+    h('fieldset', null, h('legend', null, 'Quem vai analisar'), boxes.map(([a, b]) => h('label', null, b, h('b', null, a.name), h('span', null, `${a.members ? `${signed(a.chief)} coordena ${a.team.map(signed).join(', ')}` : a.model} · ${outside(a).join(', ') || 'neste computador'}`)))),
     h('label.field', null, field.label, extra),
     scope && h('div.rowx', null, h('span.dim', null, scope.text), again),
     on.length > 0 && h('fieldset.parts', null, h('legend', null, 'O que vai junto'), on.map(([p, b]) => h('label', null, b, h('b', null, p.title), h('span', null, `${p.text.length.toLocaleString('pt-BR')} caracteres`)))),

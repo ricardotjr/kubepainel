@@ -42,7 +42,7 @@ const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const codeStamp = () => {
   const dir = import.meta.dirname;
   try {
-    return ['server.mjs', 'public/yaml.js', 'public/usage.js', 'public/brief.js', 'public/talk.js', ...readdirSync(join(dir, 'lib')).map((f) => join('lib', f))].map((f) => `${f}:${statSync(join(dir, f)).mtimeMs}`).join();
+    return ['server.mjs', 'public/yaml.js', 'public/usage.js', 'public/brief.js', 'public/talk.js', 'public/crew.js', 'public/topics.js', ...readdirSync(join(dir, 'lib')).map((f) => join('lib', f))].map((f) => `${f}:${statSync(join(dir, f)).mtimeMs}`).join();
   } catch { return ''; }
 };
 const startedWith = codeStamp();
@@ -84,7 +84,7 @@ async function kinds(ctx, refresh) {
 
 const GET = {
   '/api/kubectl': () => status(),
-  '/api/ai': () => ({ providers: PROVIDERS, agents: agents.list(), standard: agents.standard(), file: agents.FILE, vault: { ...vault.status(), file: VAULT }, chats: chats.count() }),
+  '/api/ai': () => ({ providers: PROVIDERS, agents: agents.list(), standard: agents.standard(), crew: agents.crew(), file: agents.FILE, vault: { ...vault.status(), file: VAULT }, chats: chats.count() }),
   '/api/ai/chats': () => chats.list(),
   '/api/ai/chat': (q) => chats.read(q.id),
   '/api/contexts': async () => ({ ...await listContexts(), stale: codeStamp() !== startedWith }),
@@ -213,6 +213,7 @@ const POST = {
   // Agentes de IA. O navegador não fala com os provedores: o pedido sai daqui, e só quando a pessoa manda.
   '/api/ai/save': (b) => agents.save(b),
   '/api/ai/toggle': (b) => agents.toggle(b.id, b.on),
+  '/api/ai/crew': (b) => agents.assemble(b),
   '/api/ai/default': (b) => agents.prefer(b.id, b.model),
   '/api/ai/remove': (b) => agents.remove(b.id),
   '/api/ai/vault': (b) => agents.safe(b),
@@ -221,7 +222,7 @@ const POST = {
   '/api/ai/models': async (b, gone) => models(await agents.draft(b), gone),
   '/api/ai/test': async (b, gone) => complete(await agents.draft(b), { system: PROMPTS.testar, text: 'ok?' }, gone),
   '/api/ai/ask': async (b, gone) => {
-    const system = instructions(b.mode, b.question);
+    const system = instructions(b.mode, b.question, b.task);
     if (typeof b.text !== 'string' || !b.text.trim()) throw bad('Não há nada para enviar');
     if (b.text.length > 200_000) throw bad('O texto é grande demais. Desmarque partes ou analise menos coisas por vez.', 413);
     return complete(await agents.use(b.id, b.model), { system, text: b.text }, gone);

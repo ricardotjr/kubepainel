@@ -202,6 +202,19 @@ test('modelo padrão do chat: fica no cadastro e acompanha as mudanças dele', a
   await agents.remove(a.id); assert.equal(agents.standard(), null); assert.ok(!onDisk().includes('padrao'));
   await clear();
 });
+test('equipe do orquestrador: guardada no cadastro, sem chave, e acompanha quem é removido', async () => {
+  const a = await agents.save({ provider: 'openai', model: 'm', key: KEY }), b = await agents.save({ provider: 'ollama', model: 'x' });
+  assert.equal(agents.crew(), null);
+  const crew = await agents.assemble({ chief: { id: a.id, model: 'm-grande' }, team: [{ id: a.id, model: '', good: ' ler\n logs ' }, { id: b.id, model: 'x' }] });
+  assert.deepEqual(crew, { chief: { id: a.id, model: 'm-grande', good: '' }, team: [{ id: a.id, model: '', good: 'ler logs' }, { id: b.id, model: '', good: '' }] }); assert.ok(!JSON.stringify(crew).includes(KEY));
+  await agents.prefer('orquestrador'); assert.deepEqual(agents.standard(), { id: 'orquestrador', model: '' });
+  await agents.toggle(b.id, false); assert.deepEqual(agents.crew(), crew, 'mexer em outra coisa não desfaz a equipe');
+  for (const [body, why] of [[{ team: [] }, /ao menos um modelo/], [{ chief: { id: a.id }, team: [{ id: a.id, model: 'm' }] }, /dois modelos diferentes/], [{ chief: { id: a.id }, team: Array(7).fill({ id: b.id }) }, /até 6/], [{ team: [{ id: b.id }] }, { status: 404 }], [{ chief: { id: a.id }, team: [null] }, { status: 404 }]]) await assert.rejects(agents.assemble(body), why);
+  assert.deepEqual(agents.crew(), crew, 'um pedido errado não muda nada');
+  await agents.remove(a.id); assert.deepEqual(agents.crew(), { chief: null, team: [{ id: b.id, model: '', good: '' }] });
+  assert.equal(await agents.assemble({ auto: true }), null); assert.ok(!onDisk().includes('equipe'));
+  await agents.prefer(b.id, 'x'); await clear();
+});
 test('outro modelo do mesmo agente vale só para o pedido', async () => {
   const a = await agents.save({ provider: 'openai', model: 'm', key: KEY }), used = await agents.use(a.id, ' m-grande ');
   assert.deepEqual([used.model, used.key, used.url], ['m-grande', KEY, a.url]); assert.equal(agents.list()[0].model, 'm');
