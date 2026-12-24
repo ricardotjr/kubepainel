@@ -81,7 +81,7 @@ function cleared(c, pick) {
 }
 /** Orquestrador: divide, manda cada tarefa ao mesmo tempo e junta. Ao tentar de novo, só refaz o que faltou. */
 async function runCrew(c, turn, a, crew, signal) {
-  const spent = a.spent ??= { in: 0, out: 0 }, { chief } = crew;
+  const spent = a.spent ??= { in: 0, out: 0 }, { chief } = crew, topic = ['livre', 'continuar'].includes(turn.mode) ? undefined : turn.mode;
   const call = async (who, req) => {
     const agent = cleared(c, who), r = await send('ai/ask', { id: agent.id, model: agent.model, ...req }, signal);
     spent.in += r.in ?? 0; spent.out += r.out ?? 0;
@@ -93,7 +93,7 @@ async function runCrew(c, turn, a, crew, signal) {
   a.lead = signed(chief);
   if (!a.steps) {
     stage('Dividindo o trabalho');
-    const base = planText(crew, data, []), plan = readPlan((await call(chief, { mode: 'planejar', text: [base, ...past(BUDGET - base.length)].join('\n'), question })).text, crew, data);
+    const base = planText(crew, data, []), plan = readPlan((await call(chief, { mode: 'planejar', topic, text: [base, ...past(BUDGET - base.length)].join('\n'), question })).text, crew, data);
     a.odd = !plan;
     a.steps = (plan ?? []).map(({ who: { id, name, model }, task, parts }) => ({ agent: { id, name, model }, task, parts }));
   }
@@ -102,13 +102,13 @@ async function runCrew(c, turn, a, crew, signal) {
     stage('A equipe está trabalhando');
     await Promise.all(a.steps.filter((s) => !s.reply).map(async (s) => {
       s.busy = true; s.error = undefined; a.paint?.();
-      try { const { text: said, ms } = await call(s.agent, { mode: 'tarefa', text: taskText(data, s.parts), question, task: s.task }); s.reply = { text: said, ms }; } catch (e) { s.error = signal.aborted ? 'Cancelado.' : e.message; }
+      try { const { text: said, ms } = await call(s.agent, { mode: 'tarefa', topic, text: taskText(data, s.parts), question, task: s.task }); s.reply = { text: said, ms }; } catch (e) { s.error = signal.aborted ? 'Cancelado.' : e.message; }
       s.busy = false; a.paint?.();
     }));
     signal.throwIfAborted();
     if (!a.steps.some((s) => s.reply)) throw new Error('Nenhum modelo da equipe respondeu. Abra as tarefas para ver o motivo.');
     stage('Juntando as respostas');
-    last = await call(chief, { mode: 'juntar', text: joinText(text, a.steps, past, BUDGET), question });
+    last = await call(chief, { mode: 'juntar', topic, text: joinText(text, a.steps, past, BUDGET), question });
   } else {
     stage(`${signed(chief)} está respondendo`);
     last = await call(chief, { mode: turn.mode, text: body(c, turn, a), question: turn.question || undefined });
@@ -175,14 +175,14 @@ async function gather(c, spaces, signal) {
     if (all.every((g) => g.error)) throw new Error(all[0].error);
     got = joinSurveys(all);
   }
-  return { over, parts: got.parts, notes: got.notes, compose: (ids) => dossier(got, ids, { target: over, ns: c.ref ? c.ref.ns : spaces.join(', '), env: c.ctx.env }) };
+  return { over, parts: got.parts, notes: got.notes, measured: got.measured, compose: (ids) => dossier(got, ids, { target: over, ns: c.ref ? c.ref.ns : spaces.join(', '), env: c.ctx.env }) };
 }
 const keep = (c) => (to) => { c.to = choice(to); if (c === chat) drawFoot(); };
 /** Na janela, a pergunta passou a pedir outro namespace: lê de novo. */
 const moved = (c, base, topic) => (text) => (String(aim(c, text)) === String(base) ? null : (signal, q) => consult(c, { q, topic, spaces: aim(c, q) }, signal, 'A pergunta mudou de namespace, então li o cluster de novo. Confira o texto antes de enviar.'));
 /** Lê o cluster e abre a janela de conferência. topic: o tipo de análise, ou nada para uma pergunta. */
 async function consult(c, { q, topic, spaces }, signal, notice) {
-  const base = aim(c, q), { over, parts, notes, compose } = await gather(c, spaces, signal);
+  const base = aim(c, q), { over, parts, notes, measured, compose } = await gather(c, spaces, signal);
   signal.throwIfAborted();
   const first = !c.turns.some((t) => replies(t).length), need = !topic && !(c.problem && first);
   const other = (to, said) => (sig, text) => consult(c, { q: text, topic, spaces: to }, sig, said);
@@ -190,6 +190,8 @@ async function consult(c, { q, topic, spaces }, signal, notice) {
     scope: c.ref || c.problem ? null : spaces.length ? { text: `Li só ${spaces.length > 1 ? 'os namespaces' : 'o namespace'} ${listed(spaces)}.`, label: 'Ler o cluster todo', run: other([], 'Li o cluster todo. Confira o texto antes de enviar.') }
       : base.length ? { text: 'Li o cluster todo.', label: `Ler só ${listed(base)}`, run: other(base, `Li só ${listed(base)}. Confira o texto antes de enviar.`) } : { text: 'Li o cluster todo. Para ver só um namespace, cite o nome dele na pergunta.' },
     moved: moved(c, base, topic),
+    retry: c.problem ? null : other(spaces, 'Li o cluster de novo. Confira o texto antes de enviar.'),
+    warn: topic?.id === 'desempenho' && measured === false ? 'Não consegui medir o consumo de CPU e memória, e sem ele esta análise só enxerga o que está nos manifestos.' : '',
     field: { label: need ? 'O que você quer saber?' : c.problem ? 'Quer acrescentar algo?' : 'Quer perguntar algo?', value: q, required: need, placeholder: c.problem ? 'Opcional. Exemplo: começou depois da troca do certificado, só no checkout.' : 'Opcional. A resposta vem antes do resto da análise.' },
     onSend: ({ to, text, said, ips }) => {
       Object.assign(c, { ips, spaces, over, hosts: [...new Set(to.flatMap(outside))] });

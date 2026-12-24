@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cap, matches, ownerOf, pickLog, tidy } from '../lib/survey.mjs';
+import { ownerOf } from '../lib/sizing.mjs';
+import { cap, matches, pickLog, tidy } from '../lib/survey.mjs';
 import { PROMPTS, instructions } from '../lib/prompts.mjs';
 import { TOPICS, hasPods, joinSurveys, spacesIn, startsOn, topicsFor } from '../public/topics.js';
 import { toYAML } from '../public/yaml.js';

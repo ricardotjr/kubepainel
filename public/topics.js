@@ -6,7 +6,7 @@ const isNode = (ref) => ref.gv === 'v1' && ref.resource === 'nodes';
 /** parts: as que vêm marcadas; sem isso, todas. where: 'area' (namespace ou cluster), 'pods' (o que tem pods), 'node' ou 'outro'. */
 export const TOPICS = [
   { id: 'geral', title: 'Revisão geral', what: 'O que está falhando, o que é arriscado e o que melhorar.', where: ['area', 'pods', 'node', 'outro'] },
-  { id: 'desempenho', title: 'Consumo e tamanho', what: 'Se requests, limits e réplicas combinam com o uso de CPU e memória.', where: ['area', 'pods', 'node'], parts: ['workloads', 'consumo', 'regras', 'manifesto', 'ligados', 'pods', 'eventos'] },
+  { id: 'desempenho', title: 'Consumo e tamanho', what: 'Se requests, limits e réplicas combinam com o uso de CPU e memória.', where: ['area', 'pods', 'node'], parts: ['tamanho', 'consumo', 'regras', 'manifesto', 'ligados', 'pods', 'eventos'] },
   { id: 'seguranca', title: 'Segurança', what: 'Privilégios, permissões na API, exposição na rede e credenciais fora de Secret.', where: ['area', 'pods', 'outro'], parts: ['workloads', 'acesso', 'rede', 'manifesto', 'ligados'] },
   { id: 'confiabilidade', title: 'Confiabilidade', what: 'Se aguenta queda de pod, manutenção de nó e troca de versão.', where: ['area', 'pods'], parts: ['workloads', 'problemas', 'regras', 'rede', 'manifesto', 'ligados', 'pods', 'eventos'] },
   { id: 'logs', title: 'Erros no log', what: 'Quais erros se repetem, qual causa os outros e onde está o problema.', where: ['pods'], parts: ['log', 'pods', 'eventos', 'manifesto'] },
@@ -40,5 +40,5 @@ export function joinSurveys(got) {
     for (const n of error ? [error] : survey.notes) notes.set(n, [...(notes.get(n) ?? []), ns]);
     for (const p of survey?.parts ?? []) parts.set(p.id, { ...p, text: `${parts.has(p.id) ? `${parts.get(p.id).text}\n\n` : ''}--- namespace ${ns} ---\n${p.text}` });
   }
-  return { at: got.find((g) => g.survey).survey.at, parts: [...parts.values()], notes: [...notes].map(([n, on]) => (on.length === got.length ? n : `${on.join(', ')}: ${n}`)) };
+  return { at: got.find((g) => g.survey).survey.at, measured: got.some((g) => g.survey?.measured), parts: [...parts.values()], notes: [...notes].map(([n, on]) => (on.length === got.length ? n : `${on.join(', ')}: ${n}`)) };
 }

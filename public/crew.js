@@ -35,7 +35,7 @@ export function sections(text) {
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max)}\n(continua)` : text);
 /** Para dividir, basta saber quem há, o que há e como cada parte começa. */
 export function planText({ team }, { head, parts }, past) {
-  return ['===== Equipe =====', ...team.map((a, i) => `${i + 1}. ${signed(a)}${a.good ? `. Bom em: ${a.good}` : ''}`),
+  return ['===== Equipe =====', ...team.map((a, i) => `${i + 1}. ${signed(a)}${i ? '' : ', que é você'}${a.good ? `. Bom em: ${a.good}` : ''}`),
     '\n===== Começo dos dados, que todos recebem =====', cut(head, PEEK * 5),
     ...(parts.length ? ['\n===== Partes dos dados =====', ...parts.map((p, i) => `--- Parte ${i + 1}: ${p.title}, ${p.text.length} caracteres ---\n${cut(p.text, PEEK)}`)] : []), ...past].join('\n');
 }

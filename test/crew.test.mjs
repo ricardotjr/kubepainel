@@ -39,7 +39,7 @@ test('o Orquestrador é o padrão quando ninguém escolheu outro ou quando o esc
 });
 test('dividir: quem coordena vê a equipe e o começo de cada parte, não os dados inteiros', () => {
   const crew = crewOf([A, B], team([A], [B, '', 'ler logs'])), long = sections(`${TEXT}\n\n===== Log =====\n${'x'.repeat(50_000)}`), t = planText(crew, long, ['fim']);
-  for (const s of ['1. Claude (opus)', '2. Ollama (llama). Bom em: ler logs', 'Alvo da análise: Namespace loja.', '--- Parte 1: Workloads', '--- Parte 3: Log, 50000 caracteres ---', '(continua)']) assert.ok(t.includes(s), s);
+  for (const s of ['1. Claude (opus), que é você', '2. Ollama (llama). Bom em: ler logs', 'Alvo da análise: Namespace loja.', '--- Parte 1: Workloads', '--- Parte 3: Log, 50000 caracteres ---', '(continua)']) assert.ok(t.includes(s), s);
   assert.ok(t.length < 3000 && t.endsWith('fim'));
 });
 test('ler a divisão: aceita JSON com texto em volta e ignora o que não existe', () => {

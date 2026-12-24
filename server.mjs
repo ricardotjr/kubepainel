@@ -226,7 +226,7 @@ const POST = {
   '/api/ai/models': async (b, gone) => models(await agents.draft(b), gone),
   '/api/ai/test': async (b, gone) => complete(await agents.draft(b), { system: PROMPTS.testar, text: 'ok?' }, gone),
   '/api/ai/ask': async (b, gone) => {
-    const system = instructions(b.mode, b.question, b.task);
+    const system = instructions(b.mode, b.question, b.task, b.topic);
     if (typeof b.text !== 'string' || !b.text.trim()) throw bad('Não há nada para enviar');
     if (b.text.length > 200_000) throw bad('O texto é grande demais. Desmarque partes ou analise menos coisas por vez.', 413);
     return complete(await agents.use(b.id, b.model), { system, text: b.text }, gone);

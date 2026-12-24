@@ -162,13 +162,15 @@ export function openCrew(back) {
     const n = rows.childNodes.length;
     room.textContent = `${n} de ${TEAM} modelos`; more.disabled = n >= TEAM;
     if (n && !rows.querySelector('[type=radio]:checked')) rows.querySelector('[type=radio]').checked = true;
+    for (const r of rows.childNodes) r.hint();
   };
   const add = (t) => {
     // Quem ainda não está na lista vem escolhido, para o botão não repetir um modelo.
     const free = t ?? agents.flatMap((a) => a.models.map((model) => ({ id: a.id, model }))).find((x) => ![...rows.childNodes].some((r) => same(r.read(), x)));
     const model = h('select', { ariaLabel: 'Modelo' }, agents.map((a) => h('optgroup', { label: `${a.name}${a.on ? '' : ' (desativado)'}` }, a.models.map((m) => h('option', { value: JSON.stringify([a.id, m]), selected: !!free && same(free, { id: a.id, model: m }) }, m)))));
-    const good = h('input', { type: 'text', maxLength: 120, ariaLabel: 'No que é bom', placeholder: 'Opcional: ler logs, segurança…', value: t?.good ?? '' }), lead = h('input', { type: 'radio', name: `${id}-lead` });
+    const good = h('input', { type: 'text', maxLength: 120, ariaLabel: 'No que é bom', placeholder: 'Opcional: ler logs, segurança…', value: t?.good ?? '' }), lead = h('input', { type: 'radio', name: `${id}-lead`, onchange: () => count() });
     const row = h('div.rowx', null, model, good, h('label', { title: 'Divide a pergunta e escreve a resposta final' }, lead, 'Coordena'), h('button', { type: 'button', ariaLabel: 'Tirar do Orquestrador', onclick: () => { row.remove(); count(); } }, '✕'));
+    row.hint = () => { good.placeholder = lead.checked ? 'Opcional: dividir e redigir ele já faz' : 'Opcional: ler logs, segurança…'; };
     row.read = () => { const [one, m] = JSON.parse(model.value); return { id: one, model: m, good: good.value.trim(), lead: lead.checked }; }; rows.append(row); count();
   };
   const keep = async (body) => {
@@ -181,7 +183,7 @@ export function openCrew(back) {
   save.setAttribute('form', id);
   frame('Orquestrador', 'Agentes de IA', h('form.create', { id, onsubmit: (e) => { e.preventDefault(); keep({ team: [...rows.childNodes].map((r) => r.read()).sort((a, b) => b.lead - a.lead) }); } },
     h('p.note', null, `Quem coordena divide a pergunta em até ${TASKS} tarefas, entrega cada uma a um modelo e escreve a resposta final. São vários pedidos por pergunta, então custa mais e demora mais do que um modelo só. Os dados do cluster vão para todos da lista.`),
-    h('div.f', null, room, rows, h('div', null, more), h('small.dim', null, 'Para coordenar, prefira o mais capaz. Diga no que cada um é bom, e quem coordena usa isso para dividir. Para usar outro modelo de um agente, inclua-o no cadastro dele.'))),
+    h('div.f', null, room, rows, h('div', null, more), h('small.dim', null, 'Para coordenar, prefira o mais capaz: ele divide as tarefas e redige a resposta final, sem você precisar pedir. Ao lado de cada modelo, diga no que ele é bom, como "contas e consumo", e quem coordena usa isso para dividir. Para usar outro modelo de um agente, inclua-o no cadastro dele.'))),
   [msg, h('div.dfoot', null, activeAgents().flatMap((a) => a.models).length > 1 && h('button', { type: 'button', title: `Escolhe até ${TEAM} modelos ativos ao acaso`, onclick: () => keep({ draw: true }) }, 'Sortear'), h('span.grow'), save)], back);
 }
 /** Testa todos os modelos do agente. O primeiro vai sozinho, porque pode pedir a senha do cofre. Devolve o que dizer, ou lança o que falhou. */
@@ -293,14 +295,15 @@ function form(a) {
  *  compose(ids): o texto, com as partes marcadas; field: o que a pessoa pode escrever; onSend({ to, text, said, ips }).
  *  to: quem vem marcado; keep(quem): avisa a escolha quando a janela vai ser trocada por outra.
  *  known: numeração de IPs já usada na conversa, para [IP 1] continuar sendo o mesmo endereço.
+ *  retry(signal, pergunta) lê de novo o que falhou; warn: o que falta e compromete a análise.
  *  scope: { text, label, run } diz o que foi lido e como ler outra coisa; moved(pergunta) devolve como ler de novo, se ela pedir outro alvo. */
-export function review({ ctx, title, over, compose, parts = [], notes = [], field, scope, moved = () => null, notice, known, to: start, keep, onSend }) {
+export function review({ ctx, title, over, compose, parts = [], notes = [], field, scope, moved = () => null, retry, warn, notice, known, to: start, keep, onSend }) {
   const { el: msg, say } = status(), list = [...start, defaultAgent(), ...choices()].filter((a, i, all) => a && all.findIndex((b) => same(a, b)) === i);
   const boxes = list.map((a) => [a, h('input', { type: 'checkbox', checked: start.includes(a), onchange: () => draw() })]);
   const chosen = () => boxes.filter(([, b]) => b.checked).map(([a]) => a);
   const text = h('textarea.yaml', { spellcheck: false, ariaLabel: 'Texto que será enviado' }), extra = h('textarea', { rows: 2, ariaLabel: field.label, value: field.value ?? '', placeholder: field.placeholder, maxLength: 4000 });
   const sure = h('input', { type: 'checkbox' }), sureLabel = h('span'), sureBox = h('label.sure', null, sure, sureLabel), go = h('button.primary', { type: 'button' });
-  const size = h('span.dim'), found = h('p.dim'), again = h('button', { type: 'button', hidden: !scope?.run, onclick: () => reread(scope.run) }, scope?.label);
+  const size = h('span.dim'), found = h('p.dim'), again = h('button', { type: 'button', hidden: !scope?.run, onclick: () => reread(scope.run) }, scope?.label), redo = h('button', { type: 'button', hidden: !retry, onclick: () => reread(retry) }, 'Ler de novo');
   let ips, edited = false, busy = false;
   /** run(signal, pergunta) lê o cluster de novo e abre outra janela no lugar desta. */
   async function reread(run) {
@@ -325,7 +328,7 @@ export function review({ ctx, title, over, compose, parts = [], notes = [], fiel
     const to = chosen(), out = [...new Set(to.flatMap(outside))], risky = ctx.env === 'prod' || !ctx.env;
     sureBox.hidden = !out.length || !risky;
     sureLabel.textContent = `${ctx.env === 'prod' ? 'Este cluster é de produção.' : 'O nome deste cluster não diz se ele é de produção.'} Conferi o texto e ele pode ir para ${out.join(', ')}.`;
-    for (const el of [extra, again]) el.disabled = busy;
+    for (const el of [extra, again, redo]) el.disabled = busy;
     go.disabled = busy || !to.length; go.textContent = busy ? 'Lendo o cluster…' : to.length > 1 ? `Enviar para ${to.length} modelos` : to.length ? `Enviar para ${to[0].name}` : 'Escolha quem vai analisar';
     size.textContent = `${plural(text.value.length, 'caractere', 'caracteres').replace(/\d+/, (n) => Number(n).toLocaleString('pt-BR'))}, cerca de ${(Math.ceil(text.value.length / 3.5 / 100) / 10).toLocaleString('pt-BR')} mil tokens por modelo${to.some((x) => x.team) ? `. O Orquestrador faz até ${TASKS + 2} pedidos, cada um com parte dos dados ou com todos` : ''}`;
   }
@@ -347,10 +350,10 @@ export function review({ ctx, title, over, compose, parts = [], notes = [], fiel
     h('label.field', null, field.label, extra),
     scope && h('div.rowx', null, h('span.dim', null, scope.text), again),
     on.length > 0 && h('fieldset.parts', null, h('legend', null, 'O que vai junto'), on.map(([p, b]) => h('label', null, b, h('b', null, p.title), h('span', null, `${p.text.length.toLocaleString('pt-BR')} caracteres`)))),
-    notes.length > 0 && h('div.note', null, `A análise não vai considerar:\n${notes.map((n) => `• ${n}`).join('\n')}`),
+    notes.length > 0 && h('div.note', null, `A análise não vai considerar:\n${notes.map((n) => `• ${n}`).join('\n')}`, h('div', null, redo)),
     h('div', null, h('b', null, 'O que será enviado'), found), text, size),
   [msg, h('div.dfoot', null, sureBox, h('span.grow'), go)]);
-  if (notice) say(notice, 'note');
+  if (warn) say(warn); else if (notice) say(notice, 'note');
   fill(); (field.required && !extra.value ? extra : go).focus();
 }
 /** Lista de agentes em dia; sem nenhum ativo, abre o cadastro. */

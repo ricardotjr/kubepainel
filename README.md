@@ -223,7 +223,7 @@ Escolher os modelos:
 
 - Marque os modelos em **No Orquestrador**, na lista de **Agentes de IA** ou no cadastro do agente. O limite é de 4 modelos, somando todos os agentes, e a lista mostra quantos já foram marcados. Podem ser todos do mesmo agente.
 - Se nenhum modelo de agente ativo estiver marcado, o painel sorteia até 4 entre eles e deixa as caixas marcadas. Acontece também quando você desmarca ou desativa todos. Com um só marcado não há sorteio: marque outro para o Orquestrador voltar ao chat.
-- **Ajustar** define quem coordena e no que cada modelo é bom, como "ler logs". **Sortear** escolhe de novo.
+- **Ajustar** define quem coordena e no que cada modelo é bom, como "ler logs" ou "contas e consumo". Quem coordena já divide as tarefas e redige a resposta final, sem você precisar pedir; escolha para isso o modelo mais capaz. **Sortear** escolhe de novo.
 
 Bom saber:
 
@@ -254,7 +254,8 @@ Bom saber:
 Limites:
 
 - O consumo é o do momento, sem histórico. O log são as últimas 1.500 linhas de até 3 pods, resumidas nos erros que se repetem e no fim do log.
-- O que não pôde ser lido, por falta de permissão ou de metrics-server, aparece na janela e vai escrito no texto, para o agente não tratar como inexistente.
+- O que não pôde ser lido, por falta de permissão ou de metrics-server, aparece na janela e vai escrito no texto, para o agente não tratar como inexistente. **Ler de novo**, no mesmo aviso, tenta outra vez. Em **Consumo e tamanho**, a falta de medição aparece em destaque.
+- Em **Consumo e tamanho**, o painel cruza uso, request e limit de cada workload antes de enviar, e manda as contas prontas: o que está perto do limite, o que já foi morto por falta de memória, o que falta e o que sobra. Cada lista traz os 15 casos de maior peso e conta o resto.
 - Textos muito grandes são cortados, e o corte fica escrito. Em um cluster grande, cite o namespace para ter todos os detalhes dele.
 - Com um nome de namespace que também é palavra comum, como `default`, a pergunta pode ser entendida como citação. **Ler o cluster todo**, na janela, desfaz isso.
 - Quem não pode listar os namespaces precisa escrever a palavra antes do nome, como em "namespace loja".
@@ -379,10 +380,12 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `server.mjs` | rotas HTTP, validação e proteções |
 | `lib/contexts.mjs` | leitura dos kubeconfigs e etiqueta de ambiente |
 | `lib/cluster.mjs` | acesso à API do cluster pelo `kubectl proxy` |
+| `lib/lanes.mjs` | limite de leituras ao mesmo tempo por cluster |
 | `lib/logs.mjs` | logs ao vivo por pod ou workload |
 | `lib/incidents.mjs`, `lib/events.mjs` | leitura do cluster para a tela Incidentes e formato dos eventos |
 | `lib/diagnose.mjs`, `lib/timeline.mjs` | regras do diagnóstico e linha do tempo |
 | `lib/survey.mjs` | leitura do cluster para as análises com IA |
+| `lib/sizing.mjs` | contas de requests, limits e HPA contra o uso, por workload |
 | `lib/ai.mjs`, `lib/prompts.mjs` | provedores de IA, formato de cada API e instruções dadas aos agentes |
 | `lib/usage.mjs` | leitura do metrics-server e soma por nó, namespace e cluster |
 | `lib/certs.mjs` | certificados aceitos nas conexões para fora |
