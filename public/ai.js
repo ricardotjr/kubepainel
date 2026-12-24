@@ -1,7 +1,8 @@
-// Agentes de IA: cadastro, envio de um incidente para um ou mais deles e as respostas lado a lado. Tudo opcional.
+// Agentes de IA: cadastro, envio de um incidente ou de uma análise para um ou mais deles e as respostas lado a lado. Tudo opcional.
 import { $, api, copy, h, post, store, toast } from './ui.js';
-import { brief, redact } from './brief.js';
+import { brief, dossier, redact } from './brief.js';
 import { blocks, inline } from './markdown.js';
+import { startsOn } from './topics.js';
 
 let agents = [], providers = {}, file = '', vault = {}, changed = () => {};
 const runs = new Map(); // análises feitas nesta página: chave → elemento já desenhado
@@ -98,8 +99,8 @@ export async function openAgents(note) {
         : `${a.local ? 'Neste computador' : a.host} · ${a.env ? `chave na variável ${a.env}` : a.exposed ? 'chave em texto aberto' : a.saved ? 'chave no cofre' : 'sem chave'}`)),
     h('label', { title: 'Só os ativos aparecem na análise' }, h('input', { type: 'checkbox', checked: a.on, onchange: async (e) => { const box = e.target, on = box.checked; if (!await act('ai/toggle', { on })) box.checked = !on; } }), 'Ativo'), test, h('button', { type: 'button', onclick: () => form(a) }, 'Editar'), drop);
   };
-  const dlg = frame('Agentes de IA', 'Opcional, para a tela Incidentes', [
-    h('p.note', null, 'Cadastre um ou mais agentes para ajudar a achar a causa de um incidente. Sem nenhum ativo, o kubepainel funciona igual e nada muda na tela Incidentes.\nNada é enviado sozinho: você vê o texto, escolhe os agentes e manda.'),
+  const dlg = frame('Agentes de IA', 'Opcional, para incidentes e análises', [
+    h('p.note', null, 'Com um agente ativo, aparecem Análises com IA, no menu, e o botão Analisar com IA nos incidentes e em cada componente. Sem nenhum, o kubepainel funciona igual.\nNada é enviado sozinho: você vê o texto, escolhe os agentes e manda.'),
     ...(agents.length ? agents.map(row) : [h('div.empty', null, 'Nenhum agente cadastrado.')]), ...[vaultRow(say)].filter(Boolean)],
   [msg, h('div.dfoot', null, h('span.dim', null, agents.length > 0 && `Cadastro em ${file}${vault.exists ? `, chaves criptografadas em ${vault.file}` : ''}`), h('span.grow'), h('button.primary', { type: 'button', onclick: () => form() }, 'Adicionar agente'))]);
   dlg.dataset.list = '1';
@@ -175,68 +176,138 @@ const keyOf = (ctx, ns, p) => `${ctx.id}|${p ? p.id : `*${ns}`}`;
 /** Elemento com as respostas de um problema (ou da tela inteira, sem `p`), se já houve análise. */
 export const answers = (ctx, ns, p) => runs.get(keyOf(ctx, ns, p));
 
-/** Mostra o que vai ser enviado e para quem. Nada sai antes do clique em Enviar. now(): { data, problem } como estão agora na tela. */
-export async function openAsk({ ctx, ns, now, redraw }) {
-  try { await refresh(); } catch (e) { toast(e.message); return; }
-  const list = agents.filter((a) => a.on);
-  if (!list.length) { openAgents(); return; }
-  const { data, problem } = now(), { el: msg, say } = status(), ready = redact(brief(data, problem, { ns, env: ctx.env }));
-  const last = store.get('aiPicked', []), picked = list.filter((a) => last.includes(a.id)), start = picked.length ? picked : list;
+/** Mostra o que vai ser enviado e para quem. Nada sai antes do clique em Enviar.
+ *  compose(ids): o texto, com as partes marcadas; field: o que a pessoa pode escrever; onSend({ to, text, said, hide }). */
+function review({ ctx, title, over, compose, parts = [], notes = [], field, onSend }) {
+  const list = agents.filter((a) => a.on), { el: msg, say } = status(), last = store.get('aiPicked', []), picked = list.filter((a) => last.includes(a.id)), start = picked.length ? picked : list;
   const boxes = list.map((a) => [a, h('input', { type: 'checkbox', checked: start.includes(a), onchange: () => draw() })]);
   const chosen = () => boxes.filter(([, b]) => b.checked).map(([a]) => a);
-  const text = h('textarea.yaml', { value: ready.text, spellcheck: false, ariaLabel: 'Texto que será enviado' }), extra = h('textarea', { rows: 2, ariaLabel: 'Observação', placeholder: 'Opcional. Exemplo: começou depois da troca do certificado, só no checkout.' });
+  const text = h('textarea.yaml', { spellcheck: false, ariaLabel: 'Texto que será enviado' }), extra = h('textarea', { rows: 2, ariaLabel: field.label, value: field.value ?? '', placeholder: field.placeholder, maxLength: 4000 });
   const sure = h('input', { type: 'checkbox' }), sureLabel = h('span'), sureBox = h('label.sure', null, sure, sureLabel), go = h('button.primary', { type: 'button' });
-  const size = h('span.dim');
+  const size = h('span.dim'), found = h('p.dim');
+  let ips, edited = false;
+  const on = parts.map((p) => [p, h('input', { type: 'checkbox', checked: p.on, onchange: () => {
+    if (edited) { sure.checked = false; say('Montei o texto de novo, e o que você tinha apagado ou mudado nele voltou. Confira antes de enviar.', 'note'); }
+    fill();
+  } })]);
+  function fill() {
+    ips = new Map(); edited = false;
+    text.value = redact(compose(on.filter(([, b]) => b.checked).map(([p]) => p.id)), ips).text;
+    const n = text.value.match(/\[(?:oculto|e-mail|documento|telefone|cartão|IP \d+)\]/g)?.length ?? 0;
+    found.textContent = `${n ? `Escondi ${plural(n, 'trecho que parecia sensível', 'trechos que pareciam sensíveis')}, como senha, token, e-mail ou IP.` : 'Não encontrei senhas, tokens, e-mails nem IPs.'} Essa busca é automática e pode falhar: leia o texto e apague o que não puder sair. Nomes de namespaces, pods e serviços vão junto.`;
+    draw();
+  }
   function draw() {
     const to = chosen(), out = [...new Set(to.filter((a) => !a.local).map((a) => a.host))], risky = ctx.env === 'prod' || !ctx.env;
     sureBox.hidden = !out.length || !risky;
     sureLabel.textContent = `${ctx.env === 'prod' ? 'Este cluster é de produção.' : 'O nome deste cluster não diz se ele é de produção.'} Conferi o texto e ele pode ir para ${out.join(', ')}.`;
     go.disabled = !to.length; go.textContent = to.length > 1 ? `Enviar para ${to.length} agentes` : to.length ? `Enviar para ${to[0].name}` : 'Escolha um agente';
-    size.textContent = `${plural(text.value.length, 'caractere', 'caracteres').replace(/\d+/, (n) => Number(n).toLocaleString('pt-BR'))}, cerca de ${Math.ceil(text.value.length / 3.5 / 100) / 10} mil tokens por agente`;
+    size.textContent = `${plural(text.value.length, 'caractere', 'caracteres').replace(/\d+/, (n) => Number(n).toLocaleString('pt-BR'))}, cerca de ${(Math.ceil(text.value.length / 3.5 / 100) / 10).toLocaleString('pt-BR')} mil tokens por agente`;
   }
-  text.oninput = draw;
+  text.oninput = () => { edited = true; draw(); };
   go.onclick = () => {
+    if (field.required && !extra.value.trim()) { say('Escreva a pergunta.'); extra.focus(); return; }
     if (!sureBox.hidden && !sure.checked) { say('Marque a confirmação para enviar.'); sure.focus(); return; }
     if (!text.value.trim()) { say('Não há nada para enviar.'); return; }
-    const to = chosen(), note = redact(extra.value.trim()).text;
+    const to = chosen(), hide = (t) => redact(t.trim(), ips).text;
     store.set('aiPicked', to.map((a) => a.id));
-    begin(keyOf(ctx, ns, problem), to, `${text.value.trim()}${note ? `\n\nObservação de quem está investigando: ${note}` : ''}`, () => openAsk({ ctx, ns, now, redraw }), redraw);
-    $('#dlg').close(); redraw();
+    onSend({ to, text: text.value.trim(), said: hide(extra.value), hide });
+    $('#dlg').close();
   };
-  frame(problem ? `Analisar com IA: ${problem.title}` : 'Analisar tudo com IA', problem ? `${problem.target.kind} ${problem.target.ns ? `${problem.target.ns}/` : ''}${problem.target.name}` : ns || 'Todos os namespaces', h('div.ask', null,
+  frame(title, over, h('div.ask', null,
     h('fieldset', null, h('legend', null, 'Quem vai analisar'), boxes.map(([a, b]) => h('label', null, b, h('b', null, a.name), h('span', null, `${a.model} · ${a.local ? 'neste computador' : a.host}`)))),
-    h('label.field', null, 'Quer acrescentar algo?', extra),
-    h('div', null, h('b', null, 'O que será enviado'), h('p.dim', null, `${ready.hidden ? `Escondi ${plural(ready.hidden, 'trecho que parecia sensível', 'trechos que pareciam sensíveis')}, como senha, token, e-mail ou IP.` : 'Não encontrei senhas, tokens, e-mails nem IPs.'} Essa busca é automática e pode falhar: leia o texto e apague o que não puder sair. Nomes de namespaces, pods e serviços vão junto.`)), text, size),
+    h('label.field', null, field.label, extra),
+    on.length > 0 && h('fieldset.parts', null, h('legend', null, 'O que vai junto'), on.map(([p, b]) => h('label', null, b, h('b', null, p.title), h('span', null, `${p.text.length.toLocaleString('pt-BR')} caracteres`)))),
+    notes.length > 0 && h('div.note', null, `A análise não vai considerar:\n${notes.map((n) => `• ${n}`).join('\n')}`),
+    h('div', null, h('b', null, 'O que será enviado'), found), text, size),
   [msg, h('div.dfoot', null, sureBox, h('span.grow'), go)]);
-  draw(); go.focus();
+  fill(); (field.required && !extra.value ? extra : go).focus();
+}
+/** Lista de agentes em dia; sem nenhum ativo, abre o cadastro. */
+async function anyAgent() {
+  try { await refresh(); } catch (e) { toast(e.message); return false; }
+  if (aiReady()) return true;
+  openAgents(); return false;
 }
 
-function begin(key, to, text, again, redraw) {
+/** Um problema da tela Incidentes, ou todos. now(): { data, problem } como estão agora na tela. */
+export async function openAsk({ ctx, ns, now, redraw }) {
+  if (!await anyAgent()) return;
+  const { data, problem } = now();
+  review({ ctx, title: problem ? `Analisar com IA: ${problem.title}` : 'Analisar tudo com IA', over: problem ? `${problem.target.kind} ${problem.target.ns ? `${problem.target.ns}/` : ''}${problem.target.name}` : ns || 'Todos os namespaces',
+    compose: () => brief(data, problem, { ns, env: ctx.env }), field: { label: 'Quer acrescentar algo?', placeholder: 'Opcional. Exemplo: começou depois da troca do certificado, só no checkout.' },
+    onSend: ({ to, text, said, hide }) => {
+      begin({ key: keyOf(ctx, ns, problem), to, text: `${text}${said ? `\n\nObservação de quem está investigando: ${said}` : ''}`, hide, again: () => openAsk({ ctx, ns, now, redraw }), redraw });
+      redraw();
+    } });
+}
+
+const studies = []; // análises pedidas nesta página, da mais nova para a mais antiga
+/** Análises pedidas neste contexto: [{ id, title, over, question, at, el }]. */
+export const studiesOf = (ctx) => studies.filter((x) => x.ctx === ctx.id);
+/** Análise de um componente, de um namespace ou do cluster. ask: { ctx, ns, ref, over, topic, question, redraw }. */
+export async function openStudy(ask, signal) {
+  if (!await anyAgent()) return;
+  const { ctx, ns, ref, over, topic, question, redraw, onSent } = ask, survey = await api('survey', { ctx: ctx.id, ...(ref ? { gv: ref.gv, resource: ref.resource, ns: ref.ns, name: ref.name } : { ns }) }, signal);
+  signal?.throwIfAborted();
+  review({ ctx, title: `Análise com IA: ${topic.title}`, over, parts: survey.parts.map((p) => ({ ...p, on: startsOn(topic, p.id) })), notes: survey.notes,
+    compose: (ids) => dossier(survey, ids, { target: over, ns: ref ? ref.ns : ns, env: ctx.env }),
+    field: { label: topic.ask ? 'O que você quer saber?' : 'Quer perguntar algo?', value: question, required: topic.ask, placeholder: topic.ask ? 'Exemplo: por que os pedidos demoram mais desde ontem?' : 'Opcional. A resposta vem antes do resto da análise.' },
+    onSend: ({ to, text, said, hide }) => {
+      const id = crypto.randomUUID(), drop = () => { studies.splice(studies.findIndex((x) => x.id === id), 1); };
+      begin({ key: id, to, text, hide, question: said, mode: topic.id, check: 'conferir', again: () => openStudy({ ...ask, question: said, onSent: () => {} }).catch((e) => toast(e.message)), drop, redraw });
+      onSent();
+      studies.unshift({ id, ctx: ctx.id, title: topic.title, over, question: said, at: Date.now(), el: runs.get(id) });
+      redraw();
+    } });
+}
+
+/** Pede a cada agente e monta o quadro das respostas. mode e check: as instruções da análise e da comparação, em lib/prompts.mjs. */
+function begin({ key, to, text, question, hide, mode: first = 'analisar', check = 'comparar', again, drop, redraw }) {
   runs.get(key)?.stop();
-  const grid = h('div.aians'), foot = h('div.chips'), sent = h('pre', { hidden: true }, text), items = [];
-  const el = h('section.ai', null, h('h3', null, 'Análise da IA'), grid, foot, sent, h('p.dim', null, 'IA erra. Confira a evidência e leia cada comando antes de executar.'));
+  // Uma grade por rodada: misturadas, uma linha inteira deixaria colunas vazias ao lado das respostas.
+  const rounds = h('div'), round = () => { const g = h('div.aians'); rounds.append(g); return g; }, foot = h('div.chips'), sent = h('pre', { hidden: true }, `${text}${question ? `\n\nPergunta: ${question}` : ''}`), items = [];
+  const more = h('textarea', { rows: 1, maxLength: 4000, ariaLabel: 'Perguntar mais sobre esta análise', placeholder: 'Perguntar mais sobre isto…' }), who = h('select', { ariaLabel: 'Quem responde' }), go = h('button', { type: 'submit' }, 'Perguntar');
+  const form = h('form.more', { hidden: true, onsubmit: (e) => { e.preventDefault(); follow(); } }, more, who, go);
+  more.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!go.disabled) follow(); } };
+  const el = h('section.ai', null, h('h3', null, 'Análise da IA'), rounds, form, foot, sent, h('p.dim', null, 'IA erra. Confira a evidência e leia cada comando antes de executar.'));
   el.stop = () => items.forEach((i) => i.ac?.abort());
+  const answered = () => items.filter((i) => i.reply && i.mode === first);
   const footer = () => {
-    const ok = items.filter((i) => i.reply && i.mode === 'analisar'), judge = ok[0]?.agent, busy = items.some((i) => i.ac), compared = items.some((i) => i.mode === 'comparar');
+    const ok = answered(), judge = ok[0]?.agent, busy = items.some((i) => i.ac), compared = items.some((i) => i.mode === check), was = who.value;
+    form.hidden = !ok.length; go.disabled = busy; who.hidden = ok.length < 2;
+    who.replaceChildren(h('option', { value: '' }, 'Todos'), ...ok.map((i) => h('option', { value: i.agent.id }, i.agent.name)));
+    who.value = ok.some((i) => i.agent.id === was) ? was : '';
     foot.replaceChildren(
-      ...(ok.length > 1 && !busy && !compared ? [h('button', { type: 'button', title: `${judge.name} recebe o mesmo texto e as respostas dos outros`, onclick: () => ask(judge, 'comparar', [text, ...ok.map((i) => `\n===== Análise de ${i.agent.name} =====\n${i.reply.text}`)].join('\n')) }, `Pedir a ${judge.name} que compare as respostas`)] : []),
+      ...(ok.length > 1 && !busy && !compared ? [h('button', { type: 'button', title: `${judge.name} recebe o mesmo texto e as respostas dos outros`, onclick: () => ask(judge, check, [text, ...ok.map((i) => `\n===== Análise de ${i.agent.name} =====\n${i.reply.text}`)].join('\n'), question, round()) }, `Pedir a ${judge.name} que compare as respostas`)] : []),
       h('button', { type: 'button', onclick: () => { sent.hidden = !sent.hidden; footer(); } }, sent.hidden ? 'Ver o que foi enviado' : 'Esconder o que foi enviado'),
       h('button', { type: 'button', onclick: again }, 'Analisar de novo'),
-      h('button', { type: 'button', onclick: () => { el.stop(); runs.delete(key); redraw(); } }, 'Descartar'));
+      h('button', { type: 'button', onclick: () => { el.stop(); runs.delete(key); drop?.(); redraw(); } }, 'Descartar'));
   };
-  function ask(agent, mode, body) {
-    const box = h(mode === 'comparar' ? 'article.all' : 'article'), item = { agent, mode };
-    const head = (info, ...buttons) => h('header', null, h('div', null, h('b', null, mode === 'comparar' ? `Comparação, por ${agent.name}` : agent.name), h('div.dim', null, info)), h('span.grow'), ...buttons);
-    items.push(item); grid.append(box);
+  /** Cada agente recebe o mesmo texto e só a própria conversa: a API não guarda nada entre um pedido e outro. */
+  function follow() {
+    const q = hide(more.value), on = answered().filter((i) => !who.value || i.agent.id === who.value);
+    if (!q) { more.focus(); return; }
+    more.value = '';
+    rounds.append(h('p.asked', null, h('b', null, 'Você perguntou: '), q));
+    const into = round();
+    for (const { agent, reply } of on) {
+      const before = items.filter((i) => i.agent === agent && i.mode === 'continuar' && i.reply);
+      ask(agent, 'continuar', [text, ...(question ? [`\n===== Pergunta feita com a análise =====\n${question}`] : []), `\n===== A sua análise =====\n${reply.text}`, ...before.map((i) => `\n===== Pergunta anterior =====\n${i.question}\n\n===== A sua resposta =====\n${i.reply.text}`)].join('\n'), q, into);
+    }
+  }
+  function ask(agent, mode, body, question, into) {
+    const all = mode === check, box = h(all ? 'article.all' : 'article'), item = { agent, mode, question };
+    const head = (info, ...buttons) => h('header', null, h('div', null, h('b', null, all ? `Comparação, por ${agent.name}` : agent.name), h('div.dim', null, info)), h('span.grow'), ...buttons);
+    items.push(item); into.append(box);
     item.run = async () => {
       const at = Date.now(), ac = item.ac = new AbortController(), clock = h('span'), tick = () => { clock.textContent = `Analisando há ${Math.round((Date.now() - at) / 1000)} s`; };
       item.reply = null; tick();
       const timer = setInterval(tick, 1000);
-      box.className = mode === 'comparar' ? 'all' : '';
       box.replaceChildren(head(agent.model, h('button', { type: 'button', onclick: () => ac.abort() }, 'Cancelar')), h('p.dim', null, clock, '. Modelos que pensam mais podem levar alguns minutos.'));
       footer();
       try {
-        const r = item.reply = await send('ai/ask', { id: agent.id, mode, text: body }, ac.signal);
+        const r = item.reply = await send('ai/ask', { id: agent.id, mode, text: body, question: question || undefined }, ac.signal);
         const used = r.in || r.out ? `${((r.in ?? 0) + (r.out ?? 0)).toLocaleString('pt-BR')} tokens` : '';
         box.replaceChildren(head([r.model || agent.model, `${Math.round(r.ms / 1000)} s`, used].filter(Boolean).join(' · '), h('button', { type: 'button', onclick: () => copy(r.text) }, 'Copiar')),
           ...markdown(r.text), ...(r.cut ? [h('p.warnc', null, 'A resposta bateu no limite de tamanho e veio cortada.')] : []));
@@ -247,7 +318,8 @@ function begin(key, to, text, again, redraw) {
     item.run();
   }
   runs.set(key, el);
-  for (const a of to) ask(a, 'analisar', text);
+  const into = round();
+  for (const a of to) ask(a, first, text, question, into);
 }
 
 /** Markdown vira elementos com texto puro: nada que a IA escreva é interpretado como HTML, e links não ficam clicáveis. */

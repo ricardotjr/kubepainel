@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { brief, redact } from '../public/brief.js';
+import { brief, dossier, hideFields, namesSecret, redact } from '../public/brief.js';
 
 const clean = (t) => redact(t).text;
 test('credenciais de vários formatos não passam', () => {
@@ -72,4 +72,23 @@ test('a análise da tela inteira leva todos os problemas, sem eventos de rotina'
   assert.ok(!t.includes('Imagem baixada'));
   const many = brief(data({ problems: Array.from({ length: 50 }, (_, n) => problem({ id: `p${n}` })) }), null, {});
   assert.match(many, /mais 30 problemas mais leves/); assert.equal(many.match(/FATAL/g).length, 8);
+});
+test('a análise leva só as partes marcadas e diz o que não deu para ler', () => {
+  const survey = { at: '2026-01-02T03:04:05Z', notes: ['Consumo: sem metrics-server.'], parts: [{ id: 'pods', title: 'Pods', text: 'pod-a' }, { id: 'log', title: 'Log', text: 'linha do log' }] };
+  const text = dossier(survey, ['pods'], { target: 'Deployment loja/site', ns: 'loja', env: 'prod' });
+  for (const kept of ['Alvo da análise: Deployment loja/site.', '- Consumo: sem metrics-server.', '===== Pods =====\npod-a', 'Ambiente: produção']) assert.ok(text.includes(kept), `${kept}\n${text}`);
+  assert.ok(!text.includes('linha do log'));
+});
+test('a pergunta usa a mesma numeração de IPs do texto', () => {
+  const ips = new Map(), text = redact('de 10.0.0.1 para 10.0.0.2', ips).text;
+  assert.equal(text, 'de [IP 1] para [IP 2]');
+  assert.equal(redact('e o 10.0.0.2?', ips).text, 'e o [IP 2]?');
+});
+test('campo com nome de credencial perde o valor; referência a Secret continua', () => {
+  assert.deepEqual(hideFields({ name: 'DB_SENHA', value: 'x1' }), { name: 'DB_SENHA', value: '[oculto]' });
+  assert.deepEqual(hideFields({ name: 'PORTA', value: '80' }), { name: 'PORTA', value: '80' });
+  assert.deepEqual(hideFields({ name: 'API_TOKEN', valueFrom: { secretKeyRef: { name: 'app', key: 'token' } } }), { name: 'API_TOKEN', valueFrom: { secretKeyRef: { name: 'app', key: 'token' } } });
+  assert.deepEqual(hideFields({ password: ['a', 'b'], dentro: { clientSecret: 'c' } }), { password: ['[oculto]', '[oculto]'], dentro: { clientSecret: '[oculto]' } });
+  assert.ok(namesSecret('REDIS_PASSWORD')); assert.ok(!namesSecret('PORTA'));
+  for (const line of ['automountServiceAccountToken: false', 'secretName: loja-tls', 'token: null']) assert.equal(clean(line), line);
 });

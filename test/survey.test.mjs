@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cap, matches, ownerOf, pickLog, tidy } from '../lib/survey.mjs';
+import { PROMPTS, instructions } from '../lib/prompts.mjs';
+import { TOPICS, hasPods, startsOn, topicsFor } from '../public/topics.js';
+import { toYAML } from '../public/yaml.js';
+
+test('selector combina com as labels como no Kubernetes', () => {
+  const labels = { app: 'loja', camada: 'web' };
+  assert.ok(matches({ matchLabels: { app: 'loja' } }, labels));
+  assert.ok(!matches({ matchLabels: { app: 'outra' } }, labels));
+  assert.ok(matches({}, labels), 'selector vazio vale para todos');
+  for (const [operator, key, values, want] of [['In', 'app', ['loja', 'x'], true], ['NotIn', 'app', ['loja'], false], ['NotIn', 'falta', ['x'], true], ['Exists', 'camada', undefined, true], ['DoesNotExist', 'camada', undefined, false], ['Inventado', 'app', [], false]]) assert.equal(!!matches({ matchExpressions: [{ operator, key, values }] }, labels), want, operator);
+  assert.ok(!matches({ matchExpressions: [{ operator: 'Exists', key: 'constructor' }] }, labels));
+});
+test('o dono do pod é o Deployment, não o ReplicaSet dele', () => {
+  const pod = (own, hash) => ({ metadata: { name: 'p', labels: hash && { 'pod-template-hash': hash }, ownerReferences: own && [{ controller: true, ...own }] } });
+  assert.deepEqual(ownerOf(pod({ kind: 'ReplicaSet', name: 'minha-loja-5f1' }, '5f1')), { kind: 'Deployment', name: 'minha-loja' });
+  assert.deepEqual(ownerOf(pod({ kind: 'ReplicaSet', name: 'solto' })), { kind: 'ReplicaSet', name: 'solto' });
+  assert.deepEqual(ownerOf(pod({ kind: 'StatefulSet', name: 'banco' })), { kind: 'StatefulSet', name: 'banco' });
+  assert.deepEqual(ownerOf(pod()), { kind: 'Pod', name: 'p' });
+});
+test('texto cortado diz que foi cortado', () => {
+  assert.equal(cap('curto', 10), 'curto');
+  const out = cap('linha 1\nlinha 2\nlinha 3', 17);
+  assert.ok(out.startsWith('linha 1\nlinha 2\n(cortado aqui: faltam 8 '), out);
+});
+test('o manifesto vai sem a cópia do kubectl apply, sem ruído e sem senha escrita direto nele', () => {
+  const text = toYAML(tidy({
+    kind: 'Deployment', metadata: { name: 'loja', uid: 'u-1', managedFields: [{ manager: 'x' }], annotations: { 'kubectl.kubernetes.io/last-applied-configuration': '{"env":"SEGREDO1"}', 'checksum/config': 'abc', dono: 'time-a' } },
+    spec: { template: { spec: { containers: [{ name: 'c', image: 'x', args: ['--db-password', 'SEGREDO2', '--porta', '80'], env: [{ name: 'DB_SENHA', value: 'SEGREDO3' }, { name: 'PORTA', value: '8080' }, { name: 'API_TOKEN', valueFrom: { secretKeyRef: { name: 'loja', key: 'token' } } }] }] } } },
+    status: { containerStatuses: [{ name: 'c', imageID: 'sha256:1', containerID: 'containerd://1', ready: true }] },
+  }));
+  assert.doesNotMatch(text, /SEGREDO|last-applied|checksum|managedFields|u-1|containerd|sha256/);
+  for (const kept of ['dono: time-a', '8080', '--porta', 'secretKeyRef', 'key: token', 'ready: true']) assert.ok(text.includes(kept), `${kept}\n${text}`);
+});
+test('do log ficam o fim e os erros que se repetem, contados', () => {
+  const log = [...Array.from({ length: 40 }, (_, i) => `2026-01-01T00:00:${i} ERROR falha no pedido ${1000 + i}`), ...Array.from({ length: 100 }, (_, i) => `ok ${i}`)].join('\n');
+  const { read, again, last } = pickLog(log);
+  assert.equal(read, 140); assert.equal(last.length, 60); assert.equal(last.at(-1), 'ok 99');
+  assert.deepEqual(again.map((a) => a.n), [40]);
+  assert.deepEqual(pickLog('pedido 500 ok\ntudo certo').again, [], 'número 500 solto não é erro');
+  assert.deepEqual(pickLog(''), { read: 0, again: [], last: [] });
+});
+test('linha enorme de log não trava', () => {
+  const at = Date.now();
+  pickLog(`${'a1'.repeat(500_000)}\n${'error '.repeat(100_000)}`);
+  assert.ok(Date.now() - at < 1000);
+});
+
+test('todo tipo de análise tem instruções, e cada alvo oferece os que fazem sentido', () => {
+  for (const t of TOPICS) assert.ok(PROMPTS[t.id]?.length > 100, t.id);
+  const ids = (ref) => topicsFor(ref).map((t) => t.id);
+  assert.ok(!ids(null).includes('logs')); assert.ok(ids({ gv: 'apps/v1', resource: 'deployments' }).includes('logs'));
+  assert.deepEqual(ids({ gv: 'v1', resource: 'nodes' }), ['geral', 'desempenho', 'livre']);
+  assert.ok(hasPods({ gv: 'v1', resource: 'services' })); assert.ok(!hasPods({ gv: 'exemplo.com/v1', resource: 'services' }));
+  assert.ok(startsOn(TOPICS[0], 'qualquer')); assert.ok(!startsOn(TOPICS.find((t) => t.id === 'logs'), 'acesso'));
+});
+test('a pergunta entra nas instruções, separada dos dados do cluster', () => {
+  assert.equal(instructions('geral'), PROMPTS.geral);
+  assert.equal(instructions('geral', '  '), PROMPTS.geral);
+  assert.ok(instructions('seguranca', ' por quê? ').endsWith('Pergunta de quem pediu a análise:\npor quê?'));
+  for (const mode of ['livre', 'continuar']) assert.throws(() => instructions(mode, ''), /Escreva a pergunta/);
+  assert.throws(() => instructions('geral', 'x'.repeat(4001)), /grande demais/);
+  for (const mode of [undefined, 'testar', 'constructor', 'nada']) assert.throws(() => instructions(mode, 'x'), /inválido/);
+  assert.throws(() => instructions('geral', { a: 1 }), /inválido/);
+});

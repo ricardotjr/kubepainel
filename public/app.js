@@ -4,6 +4,7 @@ import { helpFor } from './help.js';
 import { openCreate, openEdit, openPending } from './editor.js';
 import { incidentView, resetIncidents } from './incidents.js';
 import { aiReady, answers, openAgents, openAsk, setupAi } from './ai.js';
+import { aimAt, analysesView, stopReading } from './analyses.js';
 import { waitKubectl } from './setup.js';
 import { logView } from './logview.js';
 import { clusterScreen, indexUsage, usageCell, usagePane } from './usageview.js';
@@ -13,10 +14,12 @@ const HAS_LOGS = new Set(['pods', 'deployments', 'statefulsets', 'daemonsets', '
 const HAS_PF = new Set(['pods', 'services', 'deployments', 'statefulsets', 'replicasets', 'daemonsets']);
 const BUILTIN = /^(v1|apps\/.*|batch\/.*)$/;
 const HAS_USAGE = new Set([...HAS_LOGS, 'nodes']);
-const EVENTS = 'events!', INCIDENTS = 'incidents!', CLUSTER = 'cluster!';
+const EVENTS = 'events!', INCIDENTS = 'incidents!', CLUSTER = 'cluster!', ANALYSES = 'analyses!';
 // Telas que não são a lista de um tipo.
-const VIEWS = { [INCIDENTS]: 'Incidentes', [EVENTS]: 'Eventos', [CLUSTER]: 'Uso do cluster' }, VIEW_SEARCH = { [INCIDENTS]: 'incidentes problemas diagnóstico linha do tempo', [EVENTS]: 'eventos events', [CLUSTER]: 'uso do cluster consumo cpu memória nós nodes control plane metrics top' };
+const VIEWS = { [INCIDENTS]: 'Incidentes', [EVENTS]: 'Eventos', [CLUSTER]: 'Uso do cluster', [ANALYSES]: 'Análises com IA' }, VIEW_SEARCH = { [INCIDENTS]: 'incidentes problemas diagnóstico linha do tempo', [EVENTS]: 'eventos events', [CLUSTER]: 'uso do cluster consumo cpu memória nós nodes control plane metrics top', [ANALYSES]: 'análises com ia inteligência artificial agentes perguntar segurança revisão' };
 const PATH = { [INCIDENTS]: 'incidents', [EVENTS]: 'events', [CLUSTER]: 'cluster' };
+/** Análises só aparecem com um agente de IA ativo: ele é opcional. */
+const views = () => Object.entries(VIEWS).filter(([id]) => id !== ANALYSES || aiReady());
 /** Listas que ganham colunas de CPU e memória. */
 const measured = (k) => !isView(k) && k?.gv === 'v1' && (k.resource === 'pods' || k.resource === 'nodes');
 const isView = (k) => typeof k === 'string';
@@ -59,7 +62,7 @@ $('#ctxBtn').onclick = async (e) => {
 };
 
 async function selectContext(ctx, want = {}) {
-  closeDetail();
+  closeDetail(); stopReading();
   resetIncidents();
   listSeq++; listBusy = false; // uma lista ainda a caminho é do cluster anterior
   const defaults = store.get('defaultNs', {});
@@ -156,7 +159,7 @@ function drawKinds() {
     h(`button.kind${on ? '.on' : ''}`, { title: isView(k) ? '' : `${k.kind} · ${k.gv}${k.short ? ` · ${k.short}` : ''}`, onclick: () => { closeDetail(); selectKind(k); } }, label, hint && h('small', null, hint)),
     helpButton(k));
   const out = [];
-  for (const [id, label] of Object.entries(VIEWS)) if (match(VIEW_SEARCH[id])) out.push(btn(id, label));
+  for (const [id, label] of views()) if (match(VIEW_SEARCH[id])) out.push(btn(id, label));
   for (const g of nativeGroups(S.kinds)) {
     const items = g.items.filter((k) => match(searchText(k, g.title)));
     if (!items.length) continue;
@@ -192,7 +195,7 @@ $('#kindBtn').onclick = (e) => { redrawNs = null; picker(e.currentTarget, {
     if (!S.kinds.length) return [];
     const item = (k, title) => ({ value: k, current: k === S.kind, label: k.kind, search: searchText(k, title), extra: () => h('span.dim', null, title ?? apiGroup(k)) });
     const crd = crdKind();
-    return [...Object.entries(VIEWS).map(([id, label]) => ({ value: id, current: S.kind === id, label, search: VIEW_SEARCH[id] })),
+    return [...views().map(([id, label]) => ({ value: id, current: S.kind === id, label, search: VIEW_SEARCH[id] })),
       ...nativeGroups(S.kinds).flatMap((g) => g.items.map((k) => item(k, g.title))), ...(crd ? [item(crd, 'CRD')] : []),
       ...($('#pop input').value.trim() ? customKinds(S.kinds).map((k) => item(k)) : [])];
   },
@@ -200,6 +203,7 @@ $('#kindBtn').onclick = (e) => { redrawNs = null; picker(e.currentTarget, {
 }); };
 
 function selectKind(k) {
+  stopReading();
   Object.assign(S, { kind: k, data: null, usage: null, sort: null });
   $('#rowFilter').value = '';
   $('#bar').hidden = false;
@@ -210,6 +214,7 @@ function selectKind(k) {
   $('#toCrds').hidden = isView(k) || !isCustom(k);
   $('#warnOnly').hidden = k !== EVENTS;
   $('#wide').parentElement.hidden = isView(k);
+  for (const el of [$('#rowFilter'), $('#auto').parentElement, $('#reload')]) el.hidden = k === ANALYSES; // esta tela não é uma lista e não muda sozinha
   $('#auto').parentElement.title = k === CLUSTER ? 'Atualizar a cada 30 segundos' : k === INCIDENTS ? 'Analisar de novo a cada 30 segundos, ou a cada minuto com todos os namespaces' : 'Atualizar a cada 5 segundos';
   drawKinds(); saveHash(); loadList();
 }
@@ -218,6 +223,7 @@ function selectKind(k) {
 async function loadList(quiet) {
   if (!S.ctx || !S.kind) return;
   const seq = ++listSeq, { kind, ctx } = S;
+  if (kind === ANALYSES) { listBusy = false; S.data = {}; showError(''); drawList(); return; }
   if (!quiet) { showError(''); $('#count').textContent = ''; if (!S.data) $('#list').replaceChildren(h('div.empty', null, kind === INCIDENTS ? 'Analisando…' : 'Carregando…')); }
   listBusy = true;
   if (measured(kind)) loadUsage(quiet);
@@ -227,7 +233,7 @@ async function loadList(quiet) {
       : await api('list', { ctx: ctx.id, gv: kind.gv, resource: kind.resource, ns: kind.namespaced ? S.ns : '' });
     if (seq !== listSeq) return;
     S.data = data; loadedAt = Date.now(); showError('');
-    if (quiet && (kind === INCIDENTS || kind === CLUSTER) && String(getSelection())) return; // não apaga o texto que está sendo copiado
+    if (quiet && (kind === INCIDENTS || kind === CLUSTER) && (String(getSelection()) || document.activeElement?.matches('#list textarea'))) return; // não apaga o texto que está sendo copiado nem tira o foco de quem escreve
     drawList();
   } catch (e) {
     if (seq !== listSeq) return;
@@ -271,6 +277,7 @@ function drawList() {
   if (S.kind === EVENTS) return drawEvents();
   if (S.kind === INCIDENTS) return drawIncidents();
   if (S.kind === CLUSTER) return drawCluster();
+  if (S.kind === ANALYSES) return drawAnalyses();
   const { columns, rows, more } = S.data;
   const wide = $('#wide').checked, allNs = S.kind.namespaced && !S.ns;
   const cols = columns.map((c, i) => ({ ...c, i })).filter((c) => wide || !c.wide);
@@ -324,6 +331,10 @@ function drawCluster() {
     open: (r) => { const k = findKind(S.kinds, r); if (k) openDetail({ name: r.name, ns: r.ns ?? '' }, 'usage', k); else toast(`Tipo ${r.kind} não encontrado`); },
     goPods: (ns) => { S.ns = ns; drawNs(); closeDetail(); resetIncidents(); selectKind(S.kinds.find((k) => keyOf(k) === 'pods')); },
   }));
+}
+function drawAnalyses() {
+  $('#count').textContent = '';
+  paint(analysesView({ ctx: S.ctx, ns: S.ns, kinds: S.kinds, redraw: () => { if (S.kind === ANALYSES) drawList(); } }));
 }
 function jump(e) {
   const k = findKind(S.kinds, e);
@@ -381,7 +392,7 @@ $('#rowFilter').oninput = drawList;
 $('#wide').onchange = drawList;
 $('#warnOnly input').onchange = drawList;
 $('#reload').onclick = () => loadList();
-setInterval(() => { if ($('#auto').checked && !listBusy && !document.hidden && S.data && (S.kind === CLUSTER ? Date.now() - loadedAt > 29_000 : S.kind !== INCIDENTS || Date.now() - loadedAt > (S.ns ? 29_000 : 59_000))) loadList(true); }, 5000);
+setInterval(() => { if ($('#auto').checked && !listBusy && !document.hidden && S.data && S.kind !== ANALYSES && (S.kind === CLUSTER ? Date.now() - loadedAt > 29_000 : S.kind !== INCIDENTS || Date.now() - loadedAt > (S.ns ? 29_000 : 59_000))) loadList(true); }, 5000);
 
 // ---------- detalhe ----------
 function closeDetail() {
@@ -404,6 +415,7 @@ function openDetail(row, tab, k = S.kind, opts = {}) {
   const d = $('#detail');
   d.replaceChildren(h('div.dhead', null, h('div', null, h('span.dim', null, `${k.kind}${base.ns ? ` · ${base.ns}` : ''}`), h('h2', null, row.name)), h('span.grow'),
     defined && h('button.primary', { onclick: () => { closeDetail(); selectKind(defined); } }, `Ver ${defined.kind}`),
+    h('button.withai', { hidden: !aiReady(), onclick: () => { aimAt({ ctx: base.ctx, scope: S.ns, ref: { kind: k.kind, gv: base.gv, resource: base.resource, ns: base.ns, name: base.name } }); closeDetail(); selectKind(ANALYSES); } }, 'Analisar com IA'),
     h('button', { onclick: () => copy(row.name) }, 'Copiar nome'), h('button', { onclick: () => d.classList.toggle('max') }, 'Expandir'), h('button', { ariaLabel: 'Fechar', onclick: () => { closeDetail(); saveHash(); drawList(); } }, '✕')), tabBar, pane);
   d.hidden = false;
   const show = (t) => {
@@ -576,7 +588,11 @@ try {
   await loadContexts();
   setupPending({ current: () => S.ctx?.id, envTag, short, onApplied: applied, onKept: kept });
   loadForwards().catch(() => {});
-  setupAi(() => { if (S.kind === INCIDENTS) drawList(); }).catch((e) => toast(e.message));
+  setupAi(() => {
+    if (S.kinds.length) drawKinds();
+    if (S.kind === INCIDENTS || S.kind === ANALYSES) drawList();
+    for (const b of document.querySelectorAll('#detail .withai')) b.hidden = !aiReady();
+  }).catch((e) => toast(e.message));
   const ctx = S.contexts.find((c) => c.id === want.ctx);
   if (ctx) await selectContext(ctx, want);
   else {

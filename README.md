@@ -1,6 +1,6 @@
 # kubepainel
 
-Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo navegador, e para investigar incidentes neles. Usa os kubeconfigs de `~/.kube` e instala o `kubectl` se a máquina não tiver. Não tem dependências npm.
+Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo navegador, para investigar incidentes neles e, se você quiser, pedir análises a agentes de IA. Usa os kubeconfigs de `~/.kube` e instala o `kubectl` se a máquina não tiver. Não tem dependências npm.
 
 ## Gerar os apps
 
@@ -181,9 +181,9 @@ Limites:
 
 As regras ficam em `lib/diagnose.mjs`. Para incluir uma, escreva também um exemplo em `test/incidents.test.mjs`.
 
-### Análise com IA (opcional)
+## Análises com IA (opcional)
 
-Um ou mais agentes de IA podem opinar sobre um incidente. Sem nenhum agente ativo, a tela Incidentes fica igual e nada é enviado.
+Um ou mais agentes de IA podem analisar um incidente, um componente, um namespace ou o cluster. Sem nenhum agente ativo, a tela **Análises com IA** e os botões **Analisar com IA** não aparecem, e nada é enviado.
 
 **Cadastrar:** clique em **Agentes de IA**, no alto da tela, e em **Adicionar agente**. Escolha o provedor, informe a chave da API e o modelo (**Buscar modelos** lista os que a sua chave alcança) e use **Testar**.
 
@@ -198,11 +198,37 @@ Na primeira chave, o painel pede para criar a **senha mestra** do cofre. Depois,
 
 A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pro não servem.
 
-**Analisar:** use **Analisar com IA** em um problema, ou **Analisar tudo com IA** no alto da lista. Marque quem vai responder, confira o texto e envie. As respostas aparecem lado a lado e, com duas ou mais, um dos agentes pode compará-las. Elas somem ao recarregar a página.
+**Pedir uma análise:**
+
+1. Abra **Análises com IA**, no alto do menu, e escolha o alvo: o namespace selecionado, o cluster todo ou um Deployment, StatefulSet, DaemonSet ou CronJob. Para qualquer outro componente, abra-o e clique em **Analisar com IA**.
+2. Escolha o tipo e, se quiser, escreva uma pergunta.
+3. Clique em **Montar o texto**. O painel lê o cluster e mostra o que seria enviado. Desmarque partes, edite o texto e escolha os agentes.
+4. Envie. As respostas aparecem lado a lado.
+
+| Tipo | O que responde |
+| --- | --- |
+| Revisão geral | o que está falhando, o que é arriscado e o que melhorar |
+| Consumo e tamanho | se requests, limits e réplicas combinam com o uso de CPU e memória |
+| Segurança | privilégios, permissões na API, exposição na rede e credenciais fora de Secret |
+| Confiabilidade | se aguenta queda de pod, manutenção de nó e troca de versão |
+| Erros no log | quais erros se repetem e qual causa os outros (só para o que tem pods) |
+| Pergunta livre | só o que você perguntar |
+
+**Incidentes:** na tela Incidentes, use **Analisar com IA** em um problema, ou **Analisar tudo com IA** no alto da lista.
+
+**Depois da resposta:** use **Perguntar mais sobre isto** para continuar a conversa. Com duas ou mais respostas, um dos agentes pode compará-las. As análises somem ao recarregar a página; **Copiar** guarda uma resposta.
+
+Limites:
+
+- O consumo é o do momento, sem histórico. O log são as últimas 1.500 linhas de até 3 pods, resumidas nos erros que se repetem e no fim do log.
+- O que não pôde ser lido, por falta de permissão ou de metrics-server, aparece na janela e vai escrito no texto, para o agente não tratar como inexistente.
+- Textos muito grandes são cortados, e o corte fica escrito.
 
 O que sai do computador:
 
-- Só o texto mostrado na janela, que você pode editar: o problema, a evidência, o consumo de CPU e memória, o fim do log, a linha do tempo e os outros problemas. O nome do cluster não vai, mas alguns provedores, como o GKE, o colocam no nome dos nós. Nomes de namespaces, pods, serviços e nós vão.
+- Só o texto mostrado na janela, que você pode editar, e a sua pergunta. Em um incidente: o problema, a evidência, o consumo, o fim do log, a linha do tempo e os outros problemas. Em uma análise: as partes marcadas, como manifesto, pods, eventos, consumo, log, rede e permissões. Ao perguntar mais, vão de novo o texto e as respostas anteriores daquele agente.
+- O nome do cluster não vai, mas alguns provedores, como o GKE, o colocam no nome dos nós. Nomes de namespaces, pods, serviços e nós vão, e também variáveis de ambiente e o conteúdo de um ConfigMap analisado, menos o que parecer credencial.
+- Ao analisar um Secret, os valores são trocados por marcas antes de o texto ser montado. Se uma aplicação escreveu um segredo no log, ele depende da busca automática abaixo.
 - Senhas, tokens, e-mails, telefones, CPF, CNPJ, cartões e IPs são trocados por marcas como `[oculto]`. A busca é automática e pode falhar: leia antes de enviar.
 - Em produção, ou em um cluster cujo nome não diz o ambiente, é preciso confirmar o envio para fora.
 - Para OpenAI, Azure e Gemini, o pedido vai com a opção de não guardar a conversa. O que cada provedor retém além disso depende do contrato da sua conta.
@@ -269,6 +295,7 @@ O filtro age sobre as linhas já carregadas (até 20.000) e as que chegam. Para 
 - O cofre é nosso, e a criptografia é padrão: AES-256-GCM, com a senha passando por scrypt. Cada chave fica presa ao endereço do agente; mudar o endereço no arquivo não a leva para outro serviço.
 - Depois de aberto, o cofre fica assim até você trancar ou fechar o painel. As chaves abertas ficam só na memória.
 - As chaves não voltam para a tela, não aparecem em mensagens de erro e só vão para o endereço cadastrado; se ele mudar, a chave é pedida de novo.
+- As análises só leem o cluster. O que vem dele segue para a IA marcado como dado, separado da sua pergunta, para um log ou uma anotação não se passar por instrução. Isso reduz o risco, não o elimina.
 - As respostas da IA são mostradas como texto puro: nada nelas vira HTML, link ou comando.
 - Valores de Secret não chegam à tela até você clicar no 👁 da linha. O Describe de um Secret mostra só as chaves e o tamanho. Anotações que repetem um valor, como as do `kubectl apply` e do kapp, também aparecem ocultas.
 - Aplicar em produção, ou em um cluster cujo nome não diz o ambiente, pede uma confirmação a mais.
@@ -316,6 +343,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `lib/logs.mjs` | logs ao vivo por pod ou workload |
 | `lib/incidents.mjs`, `lib/events.mjs` | leitura do cluster para a tela Incidentes e formato dos eventos |
 | `lib/diagnose.mjs`, `lib/timeline.mjs` | regras do diagnóstico e linha do tempo |
+| `lib/survey.mjs` | leitura do cluster para as análises com IA |
 | `lib/ai.mjs`, `lib/prompts.mjs` | provedores de IA, formato de cada API e instruções dadas aos agentes |
 | `lib/usage.mjs` | leitura do metrics-server e soma por nó, namespace e cluster |
 | `lib/certs.mjs` | certificados aceitos nas conexões para fora |
@@ -338,6 +366,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `public/incidents.js` | tela Incidentes |
 | `public/usageview.js` | colunas de consumo, aba Consumo e tela Uso do cluster |
 | `public/usage.js` | contas do consumo e avisos (usadas também pelo servidor) |
+| `public/analyses.js`, `public/topics.js` | tela Análises com IA e tipos de análise |
 | `public/ai.js`, `public/markdown.js` | cadastro dos agentes, envio e respostas |
 | `public/brief.js` | texto enviado à IA e ocultação de dados sensíveis |
 | `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |

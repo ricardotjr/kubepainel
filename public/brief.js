@@ -7,9 +7,10 @@ const HOURS = 24, ALL = 20, LOGS = 8, LINES = 60, LINES_ALL = 150;
 const name = (r) => `${r.kind} ${r.ns ? `${r.ns}/` : ''}${r.name}`;
 // No fuso de quem investiga: a resposta cita os mesmos horários que estão na tela.
 const two = (n) => String(n).padStart(2, '0');
-const time = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
+export const time = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
 const zone = (ts) => { const m = -new Date(ts).getTimezoneOffset(), a = Math.abs(m); return `UTC${m < 0 ? '-' : '+'}${two(Math.floor(a / 60))}:${two(a % 60)}`; };
 const list = (l) => l.map((t) => `- ${t}`);
+const some = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function problemText(p, withLog = true) {
   const x = p.excerpt;
@@ -34,24 +35,37 @@ function lineText(items, max) {
     ...(items.length > max ? [`(mais ${items.length - max} acontecimentos antigos não incluídos)`] : [])];
 }
 
-/** data: resposta de /api/incidents. Sem `problem`, descreve tudo o que está na tela. O nome do cluster não entra. */
-export function brief(data, problem, { ns = '', env = '' } = {}) {
-  const recent = data.timeline.filter((i) => Date.parse(i.last) >= Date.parse(data.at) - HOURS * 3_600_000);
-  const head = [`Situação em ${time(data.at)}. Horários no fuso ${zone(data.at)}, menos os escritos no log pela aplicação. Ambiente: ${ENV[env] ?? 'não informado'}. ${ns ? `Namespace: ${ns}.` : 'Todos os namespaces.'}`, ''];
-  if (problem) {
-    const others = data.problems.filter((p) => p.id !== problem.id);
-    return [...head, ...problemText(problem), ...lineText(recent.filter((i) => i.type !== 'normal' ? problem.keys.includes(i.key) : problem.keys[0] === i.key), LINES),
-      ...(others.length ? ['', 'Outros problemas ao mesmo tempo:', ...list(others.slice(0, 15).map((p) => `${p.title} em ${name(p.target)} (${LEVEL[p.level]}${p.since ? `, ${p.lastOnly ? 'última queda' : 'desde'} ${time(p.since)}` : ''})`))] : [])].join('\n');
-  }
-  return [...head, `${data.problems.length} problema${data.problems.length === 1 ? '' : 's'} encontrado${data.problems.length === 1 ? '' : 's'}.`,
+const recent = (data) => data.timeline.filter((i) => Date.parse(i.last) >= Date.parse(data.at) - HOURS * 3_600_000);
+// O nome do cluster não entra em nenhum texto.
+const head = (at, { ns = '', env = '' } = {}) => [`Situação em ${time(at)}. Horários no fuso ${zone(at)}, menos os escritos no log pela aplicação. Ambiente: ${ENV[env] ?? 'não informado'}. ${ns ? `Namespace: ${ns}.` : 'Todos os namespaces.'}`, ''];
+
+/** Todos os problemas e a linha do tempo de uma resposta de /api/incidents. */
+export function overview(data) {
+  return [`${some(data.problems.length, 'problema encontrado', 'problemas encontrados')}.`,
     ...data.problems.slice(0, ALL).flatMap((p, n) => ['', `[${n + 1}]`, ...problemText(p, n < LOGS)]),
     ...(data.problems.length > ALL ? ['', `(mais ${data.problems.length - ALL} problemas mais leves não incluídos)`] : []),
-    ...lineText(recent.filter((i) => i.type !== 'normal'), LINES_ALL)].join('\n');
+    ...lineText(recent(data).filter((i) => i.type !== 'normal'), LINES_ALL)].join('\n');
+}
+/** data: resposta de /api/incidents. Sem `problem`, descreve tudo o que está na tela. */
+export function brief(data, problem, where) {
+  if (problem) {
+    const others = data.problems.filter((p) => p.id !== problem.id);
+    return [...head(data.at, where), ...problemText(problem), ...lineText(recent(data).filter((i) => i.type !== 'normal' ? problem.keys.includes(i.key) : problem.keys[0] === i.key), LINES),
+      ...(others.length ? ['', 'Outros problemas ao mesmo tempo:', ...list(others.slice(0, 15).map((p) => `${p.title} em ${name(p.target)} (${LEVEL[p.level]}${p.since ? `, ${p.lastOnly ? 'última queda' : 'desde'} ${time(p.since)}` : ''})`))] : [])].join('\n');
+  }
+  return [...head(data.at, where), overview(data)].join('\n');
+}
+/** survey: resposta de /api/survey; ids: as partes que a pessoa deixou marcadas. */
+export function dossier(survey, ids, { target, ...where }) {
+  return [head(survey.at, where)[0], `Alvo da análise: ${target}.`, ...(survey.notes.length ? ['Não foi possível ler tudo:', ...list(survey.notes)] : []),
+    ...survey.parts.filter((p) => ids.includes(p.id)).flatMap((p) => ['', `===== ${p.title} =====`, p.text])].join('\n');
 }
 
 // ---------- dados sensíveis ----------
 const OUT = '[oculto]';
 const SECRET_NAME = 'pass(?:word|wd|phrase)?|senha|pwd|secret|token|api[-_]?key|apikey|credential|credencial|authorization|cookie|(?:private|access|account|encryption|app|signing|master|shared|storage|license|deploy|ssh|jwt|hmac|aes)[-_]?key|session[-_]?id|\\.sid|connection[-_]?string|signature|sig';
+// Campos do Kubernetes que falam de credencial e não trazem nenhuma.
+const HARMLESS = 'secretName|automountServiceAccountToken|tokenExpirationSeconds';
 const SCHEME = 'Token|Api-?Key|Bearer|Basic|Digest|Negotiate|NTLM|OAuth|JWT|HMAC|Signature|SharedKey|SharedAccessSignature|AWS4-HMAC-SHA256';
 // O nome do campo pode vir entre aspas, e as aspas podem estar escapadas: JSON dentro de JSON é comum em log de requisição.
 const FIELD = `(?:^|[^\\w.-])(?:\\\\{0,8}["'])?[\\w.-]{0,60}?(?:${SECRET_NAME})[\\w.-]{0,60}(?:\\\\{0,8}["'])?(?::|\\s{0,3}=|%3[AD])\\s{0,3}`;
@@ -66,6 +80,7 @@ const digit = (d, weights) => { const r = weights.reduce((n, w, i) => n + w * (d
 const down = (n, from = 9) => Array.from({ length: n }, (_, i) => ((n - 1 - i) % (from - 1)) + 2);
 const isCpf = (d) => !/^(\d)\1+$/.test(d) && digit(d, down(9, 99)) === d[9] && digit(d, down(10, 99)) === d[10];
 const isCnpj = (d) => !/^(\d)\1+$/.test(d) && digit(d, down(12)) === d[12] && digit(d, down(13)) === d[13];
+const PLAIN_KEY = new RegExp(`(?:^|[^\\w.-])["']?(?:${HARMLESS})["']?\\s{0,3}[:=]\\s{0,3}$`);
 const RULES = [
   [/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g, () => OUT],
   // Cabeçalhos: o valor vai até a aspa que os envolve ou até o fim da linha.
@@ -83,7 +98,7 @@ const RULES = [
   [new RegExp(`(<(?:[\\w-]{1,40}:)?[\\w.-]{0,40}(?:${SECRET_NAME})[\\w.-]{0,40}(?:\\s[^<>\\n]{0,200})?>)[^<]{1,2000}(?=<)`, 'gi'), (m, tag) => `${tag}${OUT}`], // <senha>…</senha>
   [new RegExp(`((?:^|[^\\w.-])[\\w.-]{0,60}?(?:${SECRET_NAME})[\\w.-]{0,60}:[ \\t]{0,3}[|>][+-]?\\d?[+-]?)(?:\\n(?:\\| )?[ \\t]{1,40}\\S[^\\n]*){1,60}`, 'gim'), (m, key) => `${key} ${OUT}`], // bloco YAML
   // senha=…, "token": "…", --api-key=…  Não vale para frases como `secret "db" not found`.
-  [new RegExp(`(${FIELD})(?!\\[oculto\\]|(?:Bearer|Basic) \\[|[|>][+-]?\\d? \\[oculto|secret\\b|configmap\\b)(?:${VALUE})`, 'gim'), (m, key) => `${key}${OUT}`],
+  [new RegExp(`(${FIELD})(?!\\[oculto\\]|(?:Bearer|Basic) \\[|[|>][+-]?\\d? \\[oculto|secret\\b|configmap\\b)(?:${VALUE})`, 'gim'), (m, key) => (/^(?:-|true|false|null)$/.test(m.slice(key.length)) || PLAIN_KEY.test(key) ? m : `${key}${OUT}`)], // "-" é o começo de uma lista em YAML
   [/(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}/g, () => '[e-mail]'],
   [/(?<![\d.])\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)|(?<![\w.])[A-Z\d]{2}\.[A-Z\d]{3}\.[A-Z\d]{3}\/[A-Z\d]{4}-\d{2}(?!\d)/g, () => '[documento]'], // CPF e CNPJ
   [/\b(cpf|cnpj)([\s"':=\\]{1,6})\d{11,14}(?!\d)/gi, (m, kind, sep) => `${kind}${sep}[documento]`],
@@ -109,13 +124,12 @@ function cutPem(text) {
 const OCTET = '(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)';
 const IP = new RegExp(`(?<![\\w.])(?:${OCTET}\\.){3}${OCTET}(?![\\w]|\\.\\d)|(?<![\\w:])(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}(?![\\w:])|(?<![\\w:])(?=[a-f:]{0,40}\\d)(?:[0-9a-f]{1,4}:){1,7}(?::[0-9a-f]{1,4}){1,7}(?![\\w:])|(?<=\\bip-)(?:\\d{1,3}-){3}\\d{1,3}(?![\\w])`, 'gi');
 
-/** { text, hidden }: hidden é quantos trechos saíram. Um mesmo IP vira sempre o mesmo número. */
-export function redact(text) {
+/** { text, hidden }: hidden é quantos trechos saíram. Um mesmo IP vira sempre o mesmo número; `ips` leva a numeração de um texto para outro. */
+export function redact(text, ips = new Map()) {
   let hidden = 0;
   const pem = cutPem(text);
   if (pem !== text) { hidden++; text = pem; }
   for (const [re, to] of RULES) text = text.replace(re, (...m) => { const out = to(...m); if (out !== m[0]) hidden++; return out; });
-  const ips = new Map();
   text = text.replace(IP, (found) => {
     const ip = found.includes(':') ? found.toLowerCase() : found.replaceAll('-', '.'); // ip-10-0-3-17, nome de nó na AWS
     if (/^(127\.|0\.0\.0\.0$)/.test(ip)) return found; // só dizem "esta máquina"
@@ -125,3 +139,17 @@ export function redact(text) {
   });
   return { text, hidden };
 }
+
+const NAMED = new RegExp(SECRET_NAME, 'i'), PLAIN_FIELD = new RegExp(`^(?:${HARMLESS})$`), FLAG = new RegExp(`^--?[\\w.-]*(?:${SECRET_NAME})[\\w.-]*$`, 'i');
+const scalar = (v) => (typeof v === 'string' && v !== '') || typeof v === 'number' || typeof v === 'bigint';
+/** Cópia de um objeto do Kubernetes sem os valores que o próprio nome denuncia. Em texto isso se perde: o nome fica em uma linha (`name: DB_SENHA`) e o valor em outra. */
+export function hideFields(v) {
+  if (Array.isArray(v)) return v.map((x, i) => (typeof x === 'string' && !x.startsWith('-') && typeof v[i - 1] === 'string' && FLAG.test(v[i - 1]) ? OUT : hideFields(x))); // ["--senha", "abc"]
+  if (!v || typeof v !== 'object') return v;
+  const label = [v.name, v.key].find((x) => typeof x === 'string') ?? '';
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => {
+    if (!(k === 'value' ? NAMED.test(label) : NAMED.test(k) && !PLAIN_FIELD.test(k))) return [k, hideFields(x)];
+    return [k, scalar(x) ? OUT : Array.isArray(x) ? x.map((i) => (scalar(i) ? OUT : hideFields(i))) : hideFields(x)];
+  }));
+}
+export const namesSecret = (name) => NAMED.test(name);

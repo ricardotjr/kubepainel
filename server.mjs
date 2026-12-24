@@ -6,8 +6,9 @@ import { extname, join } from 'node:path';
 import { findContext, listContexts } from './lib/contexts.mjs';
 import { apiPath, closeAll, getJSON } from './lib/cluster.mjs';
 import { relatedPods, streamLogs } from './lib/logs.mjs';
-import { byLast, eventView } from './lib/events.mjs';
+import { byLast, eventView, relatedEvents } from './lib/events.mjs';
 import { incidents } from './lib/incidents.mjs';
+import { survey } from './lib/survey.mjs';
 import { cluster, node, nodes, usage } from './lib/usage.mjs';
 import { listForwards, startForward, stopAll, stopForward } from './lib/forwards.mjs';
 import { kubectl, ready, retry, status } from './lib/kubectl.mjs';
@@ -16,7 +17,7 @@ import * as pending from './lib/pending.mjs';
 import * as agents from './lib/agents.mjs';
 import { PROVIDERS, complete, models } from './lib/ai.mjs';
 import { FILE as VAULT, vault } from './lib/vault.mjs';
-import { PROMPTS } from './lib/prompts.mjs';
+import { PROMPTS, instructions } from './lib/prompts.mjs';
 import { decode, describeSecret, isSecret, mask } from './lib/write.mjs';
 import { toYAML } from './public/yaml.js';
 
@@ -40,7 +41,7 @@ const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const codeStamp = () => {
   const dir = import.meta.dirname;
   try {
-    return ['server.mjs', 'public/yaml.js', 'public/usage.js', ...readdirSync(join(dir, 'lib')).map((f) => join('lib', f))].map((f) => `${f}:${statSync(join(dir, f)).mtimeMs}`).join();
+    return ['server.mjs', 'public/yaml.js', 'public/usage.js', 'public/brief.js', ...readdirSync(join(dir, 'lib')).map((f) => join('lib', f))].map((f) => `${f}:${statSync(join(dir, f)).mtimeMs}`).join();
   } catch { return ''; }
 };
 const startedWith = codeStamp();
@@ -159,6 +160,12 @@ const GET = {
     if (q.ns && !NAME.test(q.ns)) throw bad('Namespace inválido');
     return incidents(ctx, q.ns || '');
   },
+  // Tudo o que uma análise pedida à IA pode levar. Só lê e devolve para a tela: o envio é outro pedido, depois que a pessoa confere.
+  '/api/survey': (q, ctx) => {
+    if (q.name) return survey(ctx, refOf(q));
+    if (q.ns && !NAME.test(q.ns)) throw bad('Namespace inválido');
+    return survey(ctx, { ns: q.ns || '' });
+  },
   '/api/events': async (q, ctx) => {
     if (!q.name) {
       if (q.ns && !NAME.test(q.ns)) throw bad('Namespace inválido');
@@ -166,11 +173,7 @@ const GET = {
       return (r.items ?? []).map(eventView).sort(byLast).slice(0, 1000);
     }
     const ref = refOf(q);
-    const get = (query) => getJSON(ctx, apiPath({ gv: 'v1', resource: 'events', ns: ref.ns }, query));
-    const { obj, pods, owners } = await relatedPods(ctx, ref);
-    const wanted = new Set([`${obj.kind}/${ref.name}`, ...owners, ...pods.map((p) => `Pod/${p.metadata.name}`)]);
-    const r = await get(wanted.size === 1 ? { fieldSelector: `involvedObject.name=${ref.name}` } : { limit: 5000 });
-    return (r.items ?? []).map(eventView).filter((e) => wanted.has(`${e.kind}/${e.name}`)).sort(byLast);
+    return relatedEvents(ctx, ref, await relatedPods(ctx, ref));
   },
 };
 
@@ -212,10 +215,10 @@ const POST = {
   '/api/ai/models': async (b, gone) => models(await agents.draft(b), gone),
   '/api/ai/test': async (b, gone) => complete(await agents.draft(b), { system: PROMPTS.testar, text: 'ok?' }, gone),
   '/api/ai/ask': async (b, gone) => {
-    if (!['analisar', 'comparar'].includes(b.mode)) throw bad('Pedido inválido');
+    const system = instructions(b.mode, b.question);
     if (typeof b.text !== 'string' || !b.text.trim()) throw bad('Não há nada para enviar');
     if (b.text.length > 200_000) throw bad('O texto é grande demais. Analise um problema por vez.', 413);
-    return complete(await agents.use(b.id), { system: PROMPTS[b.mode], text: b.text }, gone);
+    return complete(await agents.use(b.id), { system, text: b.text }, gone);
   },
 };
 
