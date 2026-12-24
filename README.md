@@ -6,6 +6,20 @@
 
 Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo navegador, para investigar incidentes neles e, se você quiser, pedir análises a agentes de IA. Usa os kubeconfigs de `~/.kube` e instala o `kubectl` se a máquina não tiver. Não tem dependências npm.
 
+## Capturas de tela
+
+### Lista de recursos e consumo por container
+![Lista de Pods com barras de CPU e memória e painel de detalhe aberto na aba Consumo](docs/screenshots/pods-e-detalhe.png)
+
+### Diagnóstico de incidentes e linha do tempo
+![Tela Incidentes exibindo problema OOMKilled com evidências, trecho de log e mudanças anteriores](docs/screenshots/incidentes.png)
+
+### Uso do cluster
+![Tela Uso do cluster com resumo de CPU, memória, nós, control plane e consumo por nó](docs/screenshots/uso-cluster.png)
+
+### Análise com agentes de IA
+![Painel lateral do Chat com IA analisando um incidente com evidências e próximo passo](docs/screenshots/chat-ia.png)
+
 ## Gerar os apps
 
 ```bash
