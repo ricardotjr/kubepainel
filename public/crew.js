@@ -5,6 +5,8 @@ import { TOPICS } from './topics.js';
 export const CREW = 'orquestrador';
 /** Tarefas por pergunta, limite de modelos no Orquestrador, e quanto de cada parte dos dados quem coordena vê para dividir. */
 export const TASKS = 4, TEAM = 4, PEEK = 1200;
+/** Modelos em um cadastro. */
+export const MODELS = 20;
 const unique = (l) => l.filter((a, i) => l.findIndex((b) => same(a, b)) === i);
 
 /** Os marcados que podem trabalhar agora, na ordem. saved: { team: [{ id, model, good }] }, do cadastro. */

@@ -17,6 +17,7 @@ test('conversa reaberta continua com quem respondeu por último, se ainda estive
   const turns = [turn('1', [who(B, 'llama'), 'x']), turn('2', [who(A, 'haiku'), 'y'], [who(A, 'opus'), 'z'], [who(A, 'opus'), 'compara', true])];
   assert.deepEqual(lastPicks(turns), [{ id: 'a', model: 'haiku' }, { id: 'a', model: 'opus' }]); assert.deepEqual(lastPicks([]), []);
   assert.deepEqual(resolve(lastPicks(turns), [A, B]).map((a) => a.model), ['haiku', 'opus']); assert.deepEqual(resolve(lastPicks(turns), [B]), []); assert.deepEqual(resolve(null, [A]), []);
+  assert.deepEqual(resolve([{ id: 'a', model: 'haiku' }], [A, { ...A, model: 'haiku' }]).map((x) => x.model), ['haiku'], 'um agente com vários modelos responde uma vez só');
 });
 test('quem entra no meio recebe a conversa toda, com o nome de quem respondeu', () => {
   const turns = [turn('por que caiu?', [who(A, 'opus'), 'credencial']), turn('e agora?', [who(A, 'haiku'), 'troque o Secret'])];

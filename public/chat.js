@@ -309,13 +309,14 @@ function choose(anchor, now, onPick) {
   }, items: () => {
     const typed = $('#pop input').value.trim(), note = (label, act) => ({ value: { act }, label, search: '' });
     const rows = all.map((a) => {
-      const got = modelsOf(a), names = [...new Set([a.model, ...[def, ...used].filter((x) => x.id === a.id).map((x) => x.model), ...(got.models ?? [])])];
-      return { a, got, names };
+      const got = modelsOf(a), mine = [...new Set([...a.models, ...[def, ...used].filter((x) => x.id === a.id).map((x) => x.model)])], more = (got.models ?? []).filter((m) => !mine.includes(m));
+      return { a, got, mine, more, names: [...mine, ...more] };
     });
     const crew = choices().find((a) => a.id === CREW);
     return [
       ...(crew ? [{ value: { id: CREW, model: '' }, label: `${crew.name} · ${crew.note}`, search: crew.name, current: now?.id === CREW, extra: () => def.id === CREW && h('span.dim', null, 'padrão') }] : []),
-      ...rows.flatMap(({ a, names }) => names.map((model) => ({ value: { id: a.id, model }, label: `${a.name} · ${model}`, search: `${a.name} ${model}`, current: !!now && same(now, { id: a.id, model }), extra: () => same(def, { id: a.id, model }) && h('span.dim', null, 'padrão') }))),
+      // Primeiro os do cadastro; os outros que a chave alcança vêm depois.
+      ...['mine', 'more'].flatMap((part) => rows.flatMap(({ a, [part]: names }) => names.map((model) => ({ value: { id: a.id, model }, label: `${a.name} · ${model}`, search: `${a.name} ${model}`, current: !!now && same(now, { id: a.id, model }), extra: () => same(def, { id: a.id, model }) && h('span.dim', null, 'padrão') })))),
       ...rows.flatMap(({ a, got }) => (got.busy ? [note(`Buscando os outros modelos de ${a.name}…`, () => {})] : got.typed ? [note(`${a.name}: para usar outro modelo, digite o nome acima`, () => {})] : got.locked ? [note(`${a.name}: abra o cofre para ver os outros modelos`, () => openVault().catch((e) => toast(e.message)))]
         : got.error ? [note(`${a.name}: não consegui listar os modelos. Clique para tentar de novo. ${got.error}`, () => {})] : [])),
       ...(crew ? [] : [note('Orquestrador: marque dois modelos ou mais', () => openCrew())]),

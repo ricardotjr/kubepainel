@@ -185,7 +185,9 @@ As regras ficam em `lib/diagnose.mjs`. Para incluir uma, escreva também um exem
 
 Um ou mais agentes de IA podem responder perguntas e analisar um incidente, um componente, um namespace ou o cluster. Sem nenhum agente ativo, o botão do chat e os botões **Analisar com IA** não aparecem, e nada é enviado. O botão do chat só continua na tela se ainda houver conversa guardada, para você poder ler ou excluir.
 
-**Cadastrar:** clique em **Agentes de IA**, no alto da tela, e em **Adicionar agente**. Escolha o provedor, informe a chave da API e o modelo (**Buscar modelos** lista os que a sua chave alcança) e use **Testar**.
+**Cadastrar:** clique em **Agentes de IA**, no alto da tela, e em **Adicionar agente**. Escolha o provedor, informe a chave da API, escolha os modelos e use **Testar**.
+
+Um cadastro aceita até 20 modelos, todos com a mesma chave e o mesmo endereço. **Buscar modelos** lista os que a sua chave alcança: clique em cada um que quiser usar, e de novo para tirar. Se o seu não aparecer, digite o nome e clique em **Adicionar**.
 
 | Grupo | Provedores |
 | --- | --- |
@@ -207,8 +209,8 @@ A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pr
 
 **Escolher o modelo:** as conversas novas começam com o Orquestrador, ou com o agente ativo se só houver um. Quem responde aparece embaixo do campo de texto.
 
-- Clique nele para trocar, a qualquer momento da conversa. A lista traz os modelos que cada agente ativo alcança; se o seu não aparecer, digite o nome. O modelo novo recebe os mesmos dados e a conversa até ali.
-- A troca vale só para aquela conversa. **Tornar padrão** faz as próximas começarem com o modelo escolhido. O botão também está em **Agentes de IA**.
+- Clique nele para trocar, a qualquer momento da conversa. A lista traz primeiro os modelos cadastrados e depois os outros que cada chave alcança; se o seu não aparecer, digite o nome. O modelo novo recebe os mesmos dados e a conversa até ali.
+- A troca vale só para aquela conversa. **Tornar padrão** faz as próximas começarem com o modelo escolhido. O botão também está em **Agentes de IA**, e ali vale o primeiro modelo do agente.
 - **+ Comparar** manda a pergunta também a outro modelo, do mesmo agente ou de outro. Com duas ou mais respostas, um deles pode compará-las. **Expandir** mostra as respostas lado a lado.
 
 **Orquestrador:** com dois modelos ou mais, é ele que começa as conversas novas. Na lista do chat, aparece com o nome dos modelos entre os quais divide a pergunta.
@@ -219,9 +221,9 @@ A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pr
 
 Escolher os modelos:
 
-- Marque **Participa do Orquestrador** em cada agente, na lista de **Agentes de IA** ou no cadastro dele. O limite é de 4 modelos, e a lista mostra quantos já foram marcados.
-- Se nenhum agente ativo estiver marcado, o painel sorteia até 4 entre os ativos e deixa as caixas marcadas. Acontece também quando você desmarca ou desativa todos. Com um só marcado não há sorteio: marque outro para o Orquestrador voltar ao chat.
-- **Ajustar** define quem coordena e no que cada modelo é bom, como "ler logs". Ali o mesmo agente pode entrar mais de uma vez, com modelos diferentes; assim, uma chave só já basta. **Sortear** escolhe de novo.
+- Marque os modelos em **No Orquestrador**, na lista de **Agentes de IA** ou no cadastro do agente. O limite é de 4 modelos, somando todos os agentes, e a lista mostra quantos já foram marcados. Podem ser todos do mesmo agente.
+- Se nenhum modelo de agente ativo estiver marcado, o painel sorteia até 4 entre eles e deixa as caixas marcadas. Acontece também quando você desmarca ou desativa todos. Com um só marcado não há sorteio: marque outro para o Orquestrador voltar ao chat.
+- **Ajustar** define quem coordena e no que cada modelo é bom, como "ler logs". **Sortear** escolhe de novo.
 
 Bom saber:
 
