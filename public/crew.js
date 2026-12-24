@@ -3,8 +3,8 @@ import { resolve, same, signed } from './talk.js';
 import { TOPICS } from './topics.js';
 
 export const CREW = 'orquestrador';
-/** Tarefas por pergunta, limite de modelos no Orquestrador, e quanto de cada parte dos dados quem coordena vê para dividir. */
-export const TASKS = 4, TEAM = 4, PEEK = 1200;
+/** Tarefas por pergunta, limite e mínimo de modelos no Orquestrador, e quanto de cada parte dos dados quem coordena vê para dividir. */
+export const TASKS = 4, TEAM = 4, LEAST = 2, PEEK = 1200;
 /** Modelos em um cadastro. */
 export const MODELS = 20;
 const unique = (l) => l.filter((a, i) => l.findIndex((b) => same(a, b)) === i);
@@ -13,10 +13,10 @@ const unique = (l) => l.filter((a, i) => l.findIndex((b) => same(a, b)) === i);
 export const crewTeam = (active, saved) => unique((saved?.team ?? []).flatMap((t) => resolve([t], active).map((a) => ({ ...a, good: t.good ?? '' })))).slice(0, TEAM);
 /** Só os nomes dos modelos. O do agente entra quando dois têm o mesmo modelo. */
 export const crewNames = (team) => team.map((a) => (team.some((b) => b !== a && b.model === a.model) ? signed(a) : a.model));
-/** O orquestrador como um item da lista de modelos, ou null se não houver dois modelos para trabalhar. */
+/** O orquestrador como um item da lista de modelos, ou null se estiver inativo, com menos de LEAST modelos para trabalhar. */
 export function crewOf(active, saved) {
   const team = crewTeam(active, saved), local = team.every((a) => a.local);
-  return team.length < 2 ? null : { id: CREW, name: 'Orquestrador', model: '', note: crewNames(team).join(', '), chief: team[0], team, home: local, local };
+  return team.length < LEAST ? null : { id: CREW, name: 'Orquestrador', model: '', note: crewNames(team).join(', '), chief: team[0], team, home: local, local };
 }
 /** Endereços de fora deste computador que recebem os dados quando este item responde. */
 export const outside = (a) => [...new Set((a.team ?? [a]).filter((m) => !m.local).map((m) => m.host))];

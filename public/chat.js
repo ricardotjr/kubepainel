@@ -4,7 +4,7 @@ import { $, api, copy, h, picker, post, store, toast } from './ui.js';
 import { activeAgents, aiReady, anyAgent, choices, defaultAgent, loadModels, makeDefault, modelsOf, openAgents, openCrew, openVault, refresh, review, savedChats, send, vaultOpen } from './ai.js';
 import { brief, dossier, redact } from './brief.js';
 import { blocks, inline } from './markdown.js';
-import { CREW, goal, joinText, outside, planText, readPlan, sections, taskText } from './crew.js';
+import { CREW, LEAST, goal, joinText, outside, planText, readPlan, sections, taskText } from './crew.js';
 import { history, lastPicks, replies, resolve, same, signed } from './talk.js';
 import { joinSurveys, spacesIn, startsOn, topicsFor, wantsAll } from './topics.js';
 
@@ -74,7 +74,7 @@ function body(c, turn, a) {
 /** Quem recebe os dados ainda está ativo e no endereço que a pessoa conferiu? */
 function cleared(c, pick) {
   const agent = resolve([pick], choices())[0];
-  if (!agent) throw new Error(pick.id === CREW ? 'O Orquestrador precisa de dois modelos ativos. Marque quem participa em Agentes de IA.' : 'Este agente foi desativado ou removido. Escolha outro modelo e pergunte de novo.');
+  if (!agent) throw new Error(pick.id === CREW ? `O Orquestrador está inativo: precisa de pelo menos ${LEAST} modelos de agentes ativos. Marque quem participa em Agentes de IA.` : 'Este agente foi desativado ou removido. Escolha outro modelo e pergunte de novo.');
   // Um agente que mudou de endereço não recebe dados que foram conferidos para outro.
   if (outside(agent).some((host) => !c.hosts.includes(host))) throw new Error('O endereço deste agente mudou. Faça a pergunta de novo para conferir o envio.');
   return agent;
@@ -321,7 +321,7 @@ function choose(anchor, now, onPick) {
       ...['mine', 'more'].flatMap((part) => rows.flatMap(({ a, [part]: names }) => names.map((model) => ({ value: { id: a.id, model }, label: `${a.name} · ${model}`, search: `${a.name} ${model}`, current: !!now && same(now, { id: a.id, model }), extra: () => same(def, { id: a.id, model }) && h('span.dim', null, 'padrão') })))),
       ...rows.flatMap(({ a, got }) => (got.busy ? [note(`Buscando os outros modelos de ${a.name}…`, () => {})] : got.typed ? [note(`${a.name}: para usar outro modelo, digite o nome acima`, () => {})] : got.locked ? [note(`${a.name}: abra o cofre para ver os outros modelos`, () => openVault().catch((e) => toast(e.message)))]
         : got.error ? [note(`${a.name}: não consegui listar os modelos. Clique para tentar de novo. ${got.error}`, () => {})] : [])),
-      ...(crew ? [] : [note('Orquestrador: marque dois modelos ou mais', () => openCrew())]),
+      ...(crew ? [] : [note(`Orquestrador inativo: marque pelo menos ${LEAST} modelos`, () => openCrew())]),
       ...(typed ? rows.filter(({ names }) => !names.includes(typed)).map(({ a }) => ({ value: { id: a.id, model: typed }, label: `Usar "${typed}" em ${a.name}`, search: typed })) : []),
     ];
   } });

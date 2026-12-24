@@ -268,7 +268,7 @@ test('Orquestrador: detalhes guardados sem chave, e pedido errado não muda nada
   const a = await agents.save({ provider: 'openai', models: ['m', 'm-grande'], key: KEY }), b = await agents.save({ provider: 'ollama', model: 'x' });
   const crew = await agents.assemble({ team: [{ id: a.id, model: 'm-grande' }, { id: a.id, model: 'm', good: ' ler\n logs ' }, { id: b.id }, { id: b.id, model: 'x' }] });
   assert.deepEqual(crew, { team: [{ id: a.id, model: 'm-grande', good: '' }, { id: a.id, model: 'm', good: 'ler logs' }, { id: b.id, model: 'x', good: '' }], drawn: false }); assert.ok(!JSON.stringify(crew).includes(KEY));
-  for (const [body, why] of [[{ team: [] }, /dois modelos/], [{ team: [{ id: a.id }, { id: a.id, model: 'm' }] }, /dois modelos diferentes/], [{ team: [{ id: a.id, model: 'z' }, { id: b.id }] }, /z não está no cadastro/], [{ team: Array(5).fill({ id: b.id }) }, /até 4/], [{ team: [{ id: 'x' }] }, { status: 404 }], [{ team: [null] }, { status: 404 }], [{}, /inválido/]]) await assert.rejects(agents.assemble(body), why);
+  for (const [body, why] of [[{ team: [] }, /pelo menos 2 modelos/], [{ team: [{ id: b.id }] }, /pelo menos 2 modelos/], [{ team: [{ id: a.id }, { id: a.id, model: 'm' }] }, /pelo menos 2 modelos diferentes/], [{ team: [{ id: a.id, model: 'z' }, { id: b.id }] }, /z não está no cadastro/], [{ team: Array(5).fill({ id: b.id }) }, /até 4/], [{ team: [{ id: 'x' }] }, { status: 404 }], [{ team: [null] }, { status: 404 }], [{}, /inválido/]]) await assert.rejects(agents.assemble(body), why);
   assert.deepEqual(agents.crew(), crew);
   await agents.prefer(b.id, 'x'); assert.equal(agents.standard().id, b.id); await agents.prefer('orquestrador'); assert.equal(agents.standard(), null);
   await clear();

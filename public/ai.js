@@ -1,7 +1,7 @@
 // Agentes de IA: cadastro, cofre das chaves e a janela que mostra o que vai ser enviado. A conversa fica em chat.js. Tudo opcional.
 import { $, api, h, post, toast } from './ui.js';
 import { redact } from './brief.js';
-import { CREW, MODELS, TASKS, TEAM, crewNames, crewOf, crewTeam, outside } from './crew.js';
+import { CREW, LEAST, MODELS, TASKS, TEAM, crewNames, crewOf, crewTeam, outside } from './crew.js';
 import { same, standard, withModel } from './talk.js';
 
 let agents = [], providers = {}, file = '', vault = {}, chats = 0, def = null, team = null, changed = () => {};
@@ -13,7 +13,7 @@ export async function setupAi(onChange) { changed = () => { lists.clear(); onCha
 export async function refresh() { ({ agents, providers, file, vault, chats = 0, standard: def, crew: team } = await api('ai')); }
 export const aiReady = () => agents.some((a) => a.on);
 export const activeAgents = () => agents.filter((a) => a.on);
-/** O orquestrador, com os modelos marcados, ou null se faltar modelo. */
+/** O orquestrador, com os modelos marcados, ou null se estiver inativo, por ter menos de LEAST. */
 const crew = () => crewOf(activeAgents(), team);
 /** Tudo que pode responder no chat: o orquestrador, que é o padrão, e cada modelo dos agentes ativos. */
 export const choices = () => [crew(), ...activeAgents().flatMap((a) => a.models.map((m) => withModel(a, m)))].filter(Boolean);
@@ -106,7 +106,7 @@ function vaultRow(say) {
 
 // ---------- cadastro ----------
 /** at: onde a lista estava e o que tinha o foco, para marcar uma caixa não levar a tela ao começo. */
-export async function openAgents(note, at) {
+export async function openAgents(note, at, tone = 'note okc') {
   try { await refresh(); } catch (e) { toast(e.message); return; }
   const { el: msg, say } = status();
   const row = (a) => {
@@ -118,13 +118,13 @@ export async function openAgents(note, at) {
     } }, 'Testar');
     /** Refaz a lista no mesmo lugar: ativar um agente ou marcar um modelo muda os outros. */
     const again = (path, model) => async ({ target: box }) => {
-      const was = team;
-      if (!await act(path, { model, on: box.checked }, () => openAgents(drew(was), { top: $('#dlg .dbody').scrollTop, id: box.id }))) box.checked = !box.checked;
+      const [note, tone] = watchCrew();
+      if (!await act(path, { model, on: box.checked }, () => openAgents(note(), { top: $('#dlg .dbody').scrollTop, id: box.id }, tone()))) box.checked = !box.checked;
     };
     const full = team.team.length >= TEAM, now = defaultAgent()?.id === a.id ? defaultAgent().model : null;
     const part = (m, i) => { const on = isIn(a.id, m); return h('label', { title: full && !on ? `O limite é de ${TEAM} modelos. Desmarque um para incluir este.` : 'Marcado, entra na divisão das perguntas feitas ao Orquestrador' }, h('input', { type: 'checkbox', id: `part-${a.id}-${i}`, checked: on, disabled: full && !on, onchange: again('ai/member', m) }), m); };
     let sure = false;
-    const drop = h('button', { type: 'button', onclick: () => { if (!sure) { sure = true; drop.textContent = 'Confirmar: remover'; return; } act('ai/remove', {}, () => openAgents()); }, onblur: () => { sure = false; drop.textContent = 'Remover'; } }, 'Remover');
+    const drop = h('button', { type: 'button', onclick: () => { if (!sure) { sure = true; drop.textContent = 'Confirmar: remover'; return; } const [note, tone] = watchCrew(); act('ai/remove', {}, () => openAgents(note(), null, tone())); }, onblur: () => { sure = false; drop.textContent = 'Remover'; } }, 'Remover');
     const first = now !== null, only = a.models.length < 2;
     return h('div.agent', null, h('div', null, h('b', null, a.name), first && h('span.std', null, 'Padrão'), h('div.dim', null, [providers[a.provider].label, !only && plural(a.models.length, 'modelo', 'modelos'), first && !(only && now === a.model) && `no chat, ${now}`].filter(Boolean).join(' · ')),
       h('div', { className: a.missing || a.exposed || a.lost ? 'warnc' : 'dim' }, a.missing ? `A variável ${a.env} não existe onde o kubepainel foi aberto` : a.lost ? 'Falta a chave. Clique em Editar e digite de novo'
@@ -133,24 +133,31 @@ export async function openAgents(note, at) {
     h('label', { title: 'Só os ativos aparecem na análise' }, h('input', { type: 'checkbox', id: `on-${a.id}`, checked: a.on, onchange: again('ai/toggle') }), 'Ativo'), a.on && !first && h('button', { type: 'button', title: `As conversas novas começam com ${a.model}${only ? '' : '. Para outro modelo, use o mesmo botão no chat'}`, onclick: () => act('ai/default', { model: a.model }, () => openAgents()) }, 'Tornar padrão'), test, h('button', { type: 'button', onclick: () => form(a) }, 'Editar'), drop);
   };
   const dlg = frame('Agentes de IA', 'Opcional, para incidentes e análises', [
-    h('p.note', null, `Com um agente ativo, aparecem o botão do chat, no canto da tela, e Analisar com IA nos incidentes e em cada componente. Sem nenhum, o kubepainel funciona igual.\nNada é enviado sozinho: você vê os dados do cluster antes de eles saírem e escolhe quem responde.\nO Orquestrador começa as conversas novas: ele divide a pergunta entre os modelos marcados abaixo, até ${TEAM}. No chat, dá para trocar de modelo a qualquer momento.`),
+    h('p.note', null, `Com um agente ativo, aparecem o botão do chat, no canto da tela, e Analisar com IA nos incidentes e em cada componente. Sem nenhum, o kubepainel funciona igual.\nNada é enviado sozinho: você vê os dados do cluster antes de eles saírem e escolhe quem responde.\nO Orquestrador começa as conversas novas: ele divide a pergunta entre os modelos marcados abaixo, de ${LEAST} a ${TEAM}. Com menos de ${LEAST}, fica inativo. No chat, dá para trocar de modelo a qualquer momento.`),
     aiReady() && crewRow(say),
     ...(agents.length ? agents.map(row) : [h('div.empty', null, 'Nenhum agente cadastrado.')]), vaultRow(say)].filter(Boolean),
   [msg, h('div.dfoot', null, h('span.dim', null, agents.length > 0 && `Cadastro em ${file}${vault.exists ? `, chaves criptografadas em ${vault.file}` : ''}`), h('span.grow'), h('button.primary', { type: 'button', onclick: () => form() }, 'Adicionar agente'))]);
   dlg.dataset.list = '1';
-  if (note) say(note, 'note okc');
+  if (note) say(note, tone);
   if (at) { $('#dlg .dbody').scrollTop = at.top; document.getElementById(at.id)?.focus(); }
 }
 const isIn = (id, model) => team.team.some((t) => t.id === id && t.model === model);
+/** Chamada antes de uma mudança no cadastro: devolve o que dizer do Orquestrador depois dela, e em que tom. */
+const watchCrew = () => { const was = team, had = !!crew(), stopped = () => had && !crew() && aiReady(); return [() => (stopped() ? `O Orquestrador ficou inativo. ${lacks()} As conversas novas começam com ${defaultAgent().name} (${defaultAgent().model}).` : drew(was)), () => (stopped() ? 'note warnc' : 'note okc')]; };
+/** O que falta para o Orquestrador ficar ativo. */
+const lacks = () => {
+  const n = LEAST - crewTeam(activeAgents(), team).length, able = activeAgents().flatMap((a) => a.models).length;
+  return able < LEAST ? `Ele precisa de pelo menos ${LEAST} modelos de agentes ativos, e há ${able}.` : `Marque mais ${plural(n, 'modelo', 'modelos')}: o mínimo é ${LEAST}, de agentes ativos.`;
+};
 /** Se a mudança levou a um sorteio, diz quem entrou. */
 const drew = (was) => (team.drawn && JSON.stringify(team) !== JSON.stringify(was) ? `Nenhum modelo ativo estava marcado para o Orquestrador, então sorteei: ${crewNames(crewTeam(activeAgents(), team)).join(', ')}.` : '');
 /** Linha do orquestrador na lista de agentes: quem participa e quantos ainda cabem. */
 function crewRow(say) {
   const c = crew(), on = crewTeam(activeAgents(), team), names = crewNames(on), first = !!c && defaultAgent().id === CREW, off = team.team.length - on.length;
-  return h('div.agent', null, h('div', null, h('b', null, 'Orquestrador'), first && h('span.std', null, 'Padrão'),
-    h('div.dim', null, 'Divide a pergunta entre os modelos marcados e junta as respostas'),
+  return h('div.agent', null, h('div', null, h('b', null, 'Orquestrador'), first && h('span.std', null, 'Padrão'), !c && h('span.std.idle', null, 'Inativo'),
+    h('div.dim', null, `Divide a pergunta entre os modelos marcados, de ${LEAST} a ${TEAM}, e junta as respostas`),
     h('div', null, h('b', null, `${team.team.length} de ${TEAM} modelos`), names.length > 0 && `: ${names.map((n, i) => (i ? n : `${n} (coordena)`)).join(', ')}`, off > 0 && h('span.dim', null, `, mais ${off} de agente desativado`)),
-    c ? team.drawn && h('div.dim', null, 'Sorteados, porque nenhum estava marcado. Mude nas caixas abaixo.') : h('div.warnc', null, on.length ? 'Falta um modelo para ele aparecer no chat.' : 'Precisa de pelo menos dois modelos ativos.')),
+    c ? team.drawn && h('div.dim', null, 'Sorteados, porque nenhum estava marcado. Mude nas caixas abaixo.') : h('div.warnc', null, `${lacks()} Até lá, ele não aparece no chat.`)),
   c && !first && h('button', { type: 'button', title: 'As conversas novas começam com o Orquestrador', onclick: async () => { try { await makeDefault(c); openAgents(); } catch (e) { say(e.message); } } }, 'Tornar padrão'),
   h('button', { type: 'button', title: 'Quem coordena e no que cada modelo é bom', onclick: () => openCrew(() => openAgents()) }, 'Ajustar'));
 }
@@ -160,13 +167,13 @@ export function openCrew(back) {
   const rows = h('div.crew'), room = h('b'), more = h('button', { type: 'button', onclick: () => add() }, 'Adicionar modelo'), save = h('button.primary', { type: 'submit' }, 'Salvar');
   const count = () => {
     const n = rows.childNodes.length;
-    room.textContent = `${n} de ${TEAM} modelos`; more.disabled = n >= TEAM;
+    room.textContent = `${n} de ${TEAM} modelos${n < LEAST ? `. O mínimo é ${LEAST}: adicione mais ${LEAST - n}.` : ''}`; more.disabled = n >= TEAM;
     if (n && !rows.querySelector('[type=radio]:checked')) rows.querySelector('[type=radio]').checked = true;
     for (const r of rows.childNodes) r.hint();
   };
   const add = (t) => {
     // Quem ainda não está na lista vem escolhido, para o botão não repetir um modelo.
-    const free = t ?? agents.flatMap((a) => a.models.map((model) => ({ id: a.id, model }))).find((x) => ![...rows.childNodes].some((r) => same(r.read(), x)));
+    const free = t ?? [...agents].sort((a, b) => b.on - a.on).flatMap((a) => a.models.map((model) => ({ id: a.id, model }))).find((x) => ![...rows.childNodes].some((r) => same(r.read(), x)));
     const model = h('select', { ariaLabel: 'Modelo' }, agents.map((a) => h('optgroup', { label: `${a.name}${a.on ? '' : ' (desativado)'}` }, a.models.map((m) => h('option', { value: JSON.stringify([a.id, m]), selected: !!free && same(free, { id: a.id, model: m }) }, m)))));
     const good = h('input', { type: 'text', maxLength: 120, ariaLabel: 'No que é bom', placeholder: 'Opcional: ler logs, segurança…', value: t?.good ?? '' }), lead = h('input', { type: 'radio', name: `${id}-lead`, onchange: () => count() });
     const row = h('div.rowx', null, model, good, h('label', { title: 'Divide a pergunta e escreve a resposta final' }, lead, 'Coordena'), h('button', { type: 'button', ariaLabel: 'Tirar do Orquestrador', onclick: () => { row.remove(); count(); } }, '✕'));
@@ -175,11 +182,11 @@ export function openCrew(back) {
   };
   const keep = async (body) => {
     save.disabled = true; say();
-    try { await post('ai/crew', body); await refresh(); changed(); leave(); toast(body.draw ? `Sorteados: ${crewNames(crewTeam(activeAgents(), team)).join(', ')}.` : 'Orquestrador salvo.'); } catch (e) { say(e.message); }
+    try { await post('ai/crew', body); await refresh(); changed(); leave(); toast(body.draw ? `Sorteados: ${crewNames(crewTeam(activeAgents(), team)).join(', ')}.` : `Orquestrador salvo.${crew() ? '' : ` Ele está inativo. ${lacks()}`}`); } catch (e) { say(e.message); }
     save.disabled = false;
   };
   for (const t of team.team) add(t);
-  if (!team.team.length && agents.length) add();
+  for (let n = agents.flatMap((a) => a.models).length; rows.childNodes.length < Math.min(LEAST, n);) add(); // já abre com o mínimo; nada vale antes de Salvar
   save.setAttribute('form', id);
   frame('Orquestrador', 'Agentes de IA', h('form.create', { id, onsubmit: (e) => { e.preventDefault(); keep({ team: [...rows.childNodes].map((r) => r.read()).sort((a, b) => b.lead - a.lead) }); } },
     h('p.note', null, `Quem coordena divide a pergunta em até ${TASKS} tarefas, entrega cada uma a um modelo e escreve a resposta final. São vários pedidos por pergunta, então custa mais e demora mais do que um modelo só. Os dados do cluster vão para todos da lista.`),
@@ -233,7 +240,7 @@ function form(a) {
       h('label', { title: !x.crew && free() < 1 ? `O limite do Orquestrador é de ${TEAM} modelos. Desmarque um antes.` : '' }, h('input', { type: 'checkbox', checked: x.crew, disabled: !x.crew && free() < 1, onchange: (e) => { x.crew = e.target.checked; showModels(); } }), 'No Orquestrador'),
       h('button', { type: 'button', ariaLabel: `Tirar ${x.model}`, title: 'Tirar deste agente', onclick: () => { mine = mine.filter((y) => y !== x); showModels(); model.focus(); } }, '✕'))));
     picked.hidden = !mine.length;
-    room.textContent = `Escolha um ou mais: todos usam esta chave e aparecem no chat. O Orquestrador divide as perguntas entre até ${TEAM} modelos, somando todos os agentes; ${free() > 0 ? `${free() === 1 ? 'há 1 lugar livre' : `há ${free()} lugares livres`}` : 'não há lugar livre'}.`;
+    room.textContent = `Escolha um ou mais: todos usam esta chave e aparecem no chat. O Orquestrador divide as perguntas entre ${LEAST} e ${TEAM} modelos, somando todos os agentes; ${free() > 0 ? `${free() === 1 ? 'há 1 lugar livre' : `há ${free()} lugares livres`}` : 'não há lugar livre'}.`;
   };
   const pick = (first) => {
     const p = providers[provider.value];
@@ -279,8 +286,8 @@ function form(a) {
   env.ariaLabel = 'Nome da variável de ambiente';
   const keep = during(save, 'Salvando…', async () => {
     needModel();
-    const was = team, saved = await send('ai/save', draft());
-    await refresh(); changed(); await openAgents(`${saved.name} salvo. Use Testar para conferir se responde. ${drew(was)}`.trim());
+    const [note, tone] = watchCrew(), saved = await send('ai/save', draft());
+    await refresh(); changed(); await openAgents(`${saved.name} salvo. Use Testar para conferir se responde. ${note()}`.trim(), null, tone());
   });
   save.setAttribute('form', id);
   frame(a ? `Editar ${a.name}` : 'Novo agente', 'Agentes de IA', body, [msg, h('div.dfoot', null, h('span.dim', null, 'Testar envia só uma palavra a cada modelo.'), h('span.grow'), test, save)], () => openAgents());

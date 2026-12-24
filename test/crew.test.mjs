@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CREW, TASKS, TEAM, crewNames, crewOf, crewTeam, goal, joinText, outside, planText, readPlan, sections, taskText } from '../public/crew.js';
+import { CREW, LEAST, TASKS, TEAM, crewNames, crewOf, crewTeam, goal, joinText, outside, planText, readPlan, sections, taskText } from '../public/crew.js';
 import { standard } from '../public/talk.js';
 import { instructions } from '../lib/prompts.mjs';
 
@@ -15,6 +15,7 @@ test('quem participa: só os marcados e ativos, na ordem, e o primeiro coordena'
   const c = crewOf([A, B, C], team([C], [B, 'qwen'], [A, '', 'logs']));
   assert.deepEqual([c.id, c.chief.id, c.team.map((a) => a.model), c.team[2].good], [CREW, 'c', ['gpt', 'qwen', 'opus'], 'logs']);
   const less = crewOf([A, B], team([C], [B], [A])); assert.deepEqual([less.chief.id, less.team.length], ['b', 2], 'sem o primeiro, o seguinte coordena');
+  assert.equal(LEAST, 2); assert.equal(crewOf([A], team([A], [B])), null, 'dois marcados, mas um de agente desativado'); assert.equal(crewOf([A, B], team([A], [B])).team.length, 2);
   assert.equal(crewOf([A, B], team([A])), null, 'um só não divide nada'); assert.equal(crewOf([A, B], team([A], [A, 'opus'])), null, 'o mesmo modelo duas vezes é um só');
   assert.equal(crewOf([A], null), null); assert.equal(crewOf([], team([A], [B])), null);
   assert.deepEqual(crewOf([A], team([A], [A, 'haiku'])).team.map((a) => a.model), ['opus', 'haiku'], 'dois modelos do mesmo agente bastam');

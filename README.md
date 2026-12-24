@@ -213,7 +213,7 @@ A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pr
 - A troca vale só para aquela conversa. **Tornar padrão** faz as próximas começarem com o modelo escolhido. O botão também está em **Agentes de IA**, e ali vale o primeiro modelo do agente.
 - **+ Comparar** manda a pergunta também a outro modelo, do mesmo agente ou de outro. Com duas ou mais respostas, um deles pode compará-las. **Expandir** mostra as respostas lado a lado.
 
-**Orquestrador:** com dois modelos ou mais, é ele que começa as conversas novas. Na lista do chat, aparece com o nome dos modelos entre os quais divide a pergunta.
+**Orquestrador:** precisa de pelo menos 2 modelos para ficar ativo. Com isso, é ele que começa as conversas novas. Na lista do chat, aparece com o nome dos modelos entre os quais divide a pergunta.
 
 1. Um modelo coordena: lê a pergunta e o começo de cada parte dos dados e divide o trabalho em até 4 tarefas.
 2. Cada tarefa vai para um dos modelos, ao mesmo tempo, só com as partes dos dados de que ela precisa.
@@ -221,8 +221,8 @@ A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pr
 
 Escolher os modelos:
 
-- Marque os modelos em **No Orquestrador**, na lista de **Agentes de IA** ou no cadastro do agente. O limite é de 4 modelos, somando todos os agentes, e a lista mostra quantos já foram marcados. Podem ser todos do mesmo agente.
-- Se nenhum modelo de agente ativo estiver marcado, o painel sorteia até 4 entre eles e deixa as caixas marcadas. Acontece também quando você desmarca ou desativa todos. Com um só marcado não há sorteio: marque outro para o Orquestrador voltar ao chat.
+- Marque os modelos em **No Orquestrador**, na lista de **Agentes de IA** ou no cadastro do agente. O mínimo é de 2 modelos e o limite é de 4, somando todos os agentes, e a lista mostra quantos já foram marcados. Podem ser todos do mesmo agente.
+- Se nenhum modelo de agente ativo estiver marcado, o painel sorteia até 4 entre eles e deixa as caixas marcadas. Acontece também quando você desmarca ou desativa todos. Com um só marcado não há sorteio: ele fica **Inativo**, a lista diz quantos faltam, e as conversas novas começam com o modelo padrão até você marcar outro. Só contam modelos de agentes ativos.
 - **Ajustar** define quem coordena e no que cada modelo é bom, como "ler logs" ou "contas e consumo". Quem coordena já divide as tarefas e redige a resposta final, sem você precisar pedir; escolha para isso o modelo mais capaz. **Sortear** escolhe de novo.
 
 Bom saber:
