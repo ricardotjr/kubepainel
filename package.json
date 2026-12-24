@@ -1,6 +1,15 @@
 {
   "name": "kubepainel",
   "version": "0.1.0",
+  "description": "Painel desktop local para consultar, criar e editar recursos Kubernetes, investigar incidentes e analisar clusters com IA.",
+  "homepage": "https://github.com/ricardotjr/kubepainel#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ricardotjr/kubepainel.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ricardotjr/kubepainel/issues"
+  },
   "private": true,
   "license": "Apache-2.0",
   "type": "module",

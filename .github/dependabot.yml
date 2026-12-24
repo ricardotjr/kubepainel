@@ -11,16 +11,3 @@ updates:
       actions:
         patterns:
           - "*"
-
-  # Atualiza dependências do package.json / package-lock.json
-  - package-ecosystem: "npm"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-    groups:
-      minor-e-patch:
-        update-types:
-          - "minor"
-          - "patch"

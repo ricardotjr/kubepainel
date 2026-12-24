@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/ricardotjr/kubepainel/actions/workflows/ci.yml/badge.svg)](https://github.com/ricardotjr/kubepainel/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ricardotjr/kubepainel)](https://github.com/ricardotjr/kubepainel/releases/latest)
+[![Licença](https://img.shields.io/github/license/ricardotjr/kubepainel)](LICENSE)
 
 Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo navegador, para investigar incidentes neles e, se você quiser, pedir análises a agentes de IA. Usa os kubeconfigs de `~/.kube` e instala o `kubectl` se a máquina não tiver. Não tem dependências npm.
 
@@ -48,7 +49,7 @@ Nenhum push gera build. A publicação só começa quando alguém com acesso de 
 | `Kubepainel-<versão>-windows-x64.zip` | Windows 10 e 11 |
 | `SHA256SUMS.txt` | conferir os arquivos baixados |
 
-A versão informada vai dentro dos apps e precisa ser maior que a última; a do `package.json` só vale para os builds locais. Se algo falhar, nenhuma release é criada: veja o motivo na execução e use **Re-run failed jobs**, ou corrija o código e rode de novo. Em repositório privado, só quem tem acesso a ele consegue baixar.
+A versão informada vai dentro dos apps e precisa ser maior que a última; a do `package.json` só vale para os builds locais. Se algo falhar, nenhuma release é criada: veja o motivo na execução e use **Re-run failed jobs**, ou corrija o código e rode de novo.
 
 ### Changelog
 
@@ -448,3 +449,10 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 Arquivos novos em `lib/` e `public/` entram nos apps sozinhos. Um arquivo novo na raiz precisa ser incluído em `macos/build.sh`, `linux/build.mjs` e `windows/build.mjs`.
 
 Os apps levam um Node próprio, baixado de nodejs.org e conferido por checksum. Atualize quando sair versão de segurança: mude a versão e os checksums em `macos/build.sh`, `linux/build.mjs` e `windows/build.mjs`, e `node-version` no workflow. A versão do `kubectl` instalado e os checksums ficam em `lib/kubectl.mjs`; o workflow baixa e roda o de cada sistema antes de publicar. As actions do workflow são fixadas pelo hash do commit; ao atualizar, troque o hash e o comentário com a versão.
+
+## Comunidade e licença
+
+- [Guia de contribuição](CONTRIBUTING.md)
+- [Código de conduta](CODE_OF_CONDUCT.md)
+- [Política de segurança](SECURITY.md)
+- Distribuído sob a licença [Apache-2.0](LICENSE).

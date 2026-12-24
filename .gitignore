@@ -24,6 +24,8 @@ kubeconfig
 # Sistema e editores
 .DS_Store
 ._*
+Thumbs.db
+desktop.ini
 .idea/
 .vscode/
 *.swp
