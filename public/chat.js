@@ -1,9 +1,10 @@
 // Chat com IA: o botão flutuante, o painel lateral, a conversa e o histórico. O cadastro dos agentes e a janela de conferência ficam em ai.js.
 // Regra de envio: dado novo do cluster só sai depois de a pessoa ver o texto. Perguntas seguintes usam o mesmo texto já conferido.
-import { $, api, copy, h, post, store, toast } from './ui.js';
-import { activeAgents, aiReady, anyAgent, openAgents, openVault, refresh, review, savedChats, send, vaultOpen } from './ai.js';
+import { $, api, copy, h, picker, post, store, toast } from './ui.js';
+import { activeAgents, aiReady, anyAgent, defaultAgent, loadModels, makeDefault, modelsOf, openAgents, openVault, refresh, review, savedChats, send, vaultOpen } from './ai.js';
 import { brief, dossier, redact } from './brief.js';
 import { blocks, inline } from './markdown.js';
+import { history, lastPicks, replies, resolve, same, signed } from './talk.js';
 import { joinSurveys, spacesIn, startsOn, topicsFor, wantsAll } from './topics.js';
 
 const LIMIT = 2_500_000, BUDGET = 190_000, OLD = 30 * 60_000; // tamanho de uma conversa guardada e de um pedido; idade em que os dados pedem releitura
@@ -28,11 +29,14 @@ function twice(label, sure, act) {
 
 // ---------- conversa ----------
 /** ref: um componente; problem: { id, ns }, um problema da tela Incidentes (sem id, todos). Sem os dois, o cluster ou os namespaces citados.
- *  turns: [{ at, mode, ask, question, text?, over?, answers }]. `text` é o que foi conferido e enviado, só quando o cluster foi lido. */
-const fresh = (ctx, about = {}) => ({ id: crypto.randomUUID(), ctx: ctx && { id: ctx.id, name: ctx.name, env: ctx.env }, ref: null, problem: null, spaces: [], over: '', title: '', last: Date.now(), ips: new Map(), hosts: [], turns: [], typed: '', ...about });
+ *  turns: [{ at, mode, ask, question, text?, over?, answers }]. `text` é o que foi conferido e enviado, só quando o cluster foi lido.
+ *  to: quem responde, [{ id, model }]; nulo enquanto vale o padrão. */
+const fresh = (ctx, about = {}) => ({ id: crypto.randomUUID(), ctx: ctx && { id: ctx.id, name: ctx.name, env: ctx.env }, ref: null, problem: null, spaces: [], over: '', title: '', last: Date.now(), ips: new Map(), hosts: [], turns: [], to: null, typed: '', ...about });
 const dataOf = (c, turns = c.turns) => turns.findLast((t) => t.text);
 const busy = (c) => c.turns.some((t) => t.answers.some((a) => a.ac));
-const replies = (t) => t.answers.filter((a) => a.reply && !a.check);
+/** Quem responde a próxima pergunta desta conversa. */
+const answering = (c) => { const on = resolve(c?.to, activeAgents()); return on.length ? on : [defaultAgent()].filter(Boolean); };
+const choice = (l) => l.map(({ id, model }) => ({ id, model }));
 
 function plain(c) {
   const turns = c.turns.map(({ at, mode, ask, question, text, over, answers }) => ({ at, mode, ask, question, text, over, answers: answers.map(({ agent, check, reply, error }) => ({ agent, check, reply, error })) }));
@@ -60,30 +64,22 @@ async function remove(c) {
 const recount = async () => { if (!aiReady()) await refresh(); };
 const stop = (c) => { for (const t of c.turns) for (const a of t.answers) a.ac?.abort(); };
 
-/** Dados conferidos e a conversa até aqui. Quem não respondeu uma pergunta recebe a resposta de outro agente, com o nome dele. */
+/** Dados conferidos e a conversa até aqui. */
 function body(c, turn, a) {
   const before = c.turns.slice(0, c.turns.indexOf(turn)), { text } = dataOf(c, [...before, turn]);
-  if (a.check) return [text, ...replies(turn).map((r) => `\n===== Análise de ${r.agent.name} =====\n${r.reply.text}`)].join('\n');
-  const past = [];
-  let room = BUDGET - text.length;
-  for (const t of before.reverse()) {
-    const own = replies(t).find((r) => r.agent.id === a.agent.id) ?? replies(t)[0];
-    if (!own) continue;
-    const part = `\n===== Pergunta anterior =====\n${t.question || t.ask}\n\n===== ${own.agent.id === a.agent.id ? 'A sua resposta' : `Resposta de ${own.agent.name}`} =====\n${own.reply.text}`;
-    if (part.length > room) { past.unshift('\n(o começo da conversa não coube aqui)'); break; }
-    room -= part.length; past.unshift(part);
-  }
-  return [text, ...past].join('\n');
+  if (a.check) return [text, ...replies(turn).map((r) => `\n===== Análise de ${signed(r.agent)} =====\n${r.reply.text}`)].join('\n');
+  return [text, ...history(before, a.agent, BUDGET - text.length)].join('\n');
 }
 async function run(c, turn, a) {
-  const agent = activeAgents().find((x) => x.id === a.agent.id), ac = a.ac = new AbortController();
+  const agent = resolve([a.agent], activeAgents())[0], ac = a.ac = new AbortController();
   a.reply = undefined; a.error = undefined; a.from = Date.now();
   const timer = setInterval(() => a.paint?.(), 1000);
   a.paint?.(); sync(c, turn);
   try {
     // Um agente que mudou de endereço não recebe dados que foram conferidos para outro.
-    if (agent && !agent.local && !c.hosts.includes(agent.host)) throw new Error('O endereço deste agente mudou. Faça a pergunta de novo para conferir o envio.');
-    const { text, model, ms, in: used, out, cut } = await send('ai/ask', { id: a.agent.id, mode: a.check ? (turn.mode === 'analisar' ? 'comparar' : 'conferir') : turn.mode, text: body(c, turn, a), question: turn.question || undefined }, ac.signal);
+    if (!agent) throw new Error('Este agente foi desativado ou removido. Escolha outro modelo e pergunte de novo.');
+    if (!agent.local && !c.hosts.includes(agent.host)) throw new Error('O endereço deste agente mudou. Faça a pergunta de novo para conferir o envio.');
+    const { text, model, ms, in: used, out, cut } = await send('ai/ask', { id: agent.id, model: agent.model, mode: a.check ? (turn.mode === 'analisar' ? 'comparar' : 'conferir') : turn.mode, text: body(c, turn, a), question: turn.question || undefined }, ac.signal);
     a.reply = { text, model, ms, in: used, out, cut };
   } catch (e) { a.error = ac.signal.aborted ? 'Cancelado.' : e.message; }
   clearInterval(timer); a.ac = null; c.last = Date.now();
@@ -94,7 +90,7 @@ async function run(c, turn, a) {
 const sync = (c, turn) => { turn.sync?.(); if (c === chat) drawFoot(); };
 
 function begin(c, turn, to) {
-  c.typed = ''; c.again = false; c.seed = null; c.last = Date.now();
+  c.typed = ''; c.again = false; c.seed = null; c.last = Date.now(); c.to = choice(to);
   c.title ||= turn.ask && !c.problem ? `${turn.ask}: ${c.over}` : turn.ask || turn.question.slice(0, 100);
   c.turns.push({ at: Date.now(), ...turn, answers: to.map(({ id, name, model }) => ({ agent: { id, name, model } })) });
   live.set(c.id, c); chat = c; listing = false;
@@ -135,6 +131,7 @@ async function gather(c, spaces, signal) {
   }
   return { over, parts: got.parts, notes: got.notes, compose: (ids) => dossier(got, ids, { target: over, ns: c.ref ? c.ref.ns : spaces.join(', '), env: c.ctx.env }) };
 }
+const keep = (c) => (to) => { c.to = choice(to); if (c === chat) drawFoot(); };
 /** Na janela, a pergunta passou a pedir outro namespace: lê de novo. */
 const moved = (c, base, topic) => (text) => (String(aim(c, text)) === String(base) ? null : (signal, q) => consult(c, { q, topic, spaces: aim(c, q) }, signal, 'A pergunta mudou de namespace, então li o cluster de novo. Confira o texto antes de enviar.'));
 /** Lê o cluster e abre a janela de conferência. topic: o tipo de análise, ou nada para uma pergunta. */
@@ -143,7 +140,7 @@ async function consult(c, { q, topic, spaces }, signal, notice) {
   signal.throwIfAborted();
   const first = !c.turns.some((t) => replies(t).length), need = !topic && !(c.problem && first);
   const other = (to, said) => (sig, text) => consult(c, { q: text, topic, spaces: to }, sig, said);
-  review({ ctx: c.ctx, title: c.problem && first ? c.title || 'Analisar com IA' : topic ? `Análise com IA: ${topic.title}` : 'Perguntar à IA', over, notice, known: c.ips, notes, compose, parts: parts.map((p) => ({ ...p, on: !topic || startsOn(topic, p.id) })),
+  review({ ctx: c.ctx, to: answering(c), keep: keep(c), title: c.problem && first ? c.title || 'Analisar com IA' : topic ? `Análise com IA: ${topic.title}` : 'Perguntar à IA', over, notice, known: c.ips, notes, compose, parts: parts.map((p) => ({ ...p, on: !topic || startsOn(topic, p.id) })),
     scope: c.ref || c.problem ? null : spaces.length ? { text: `Li só ${spaces.length > 1 ? 'os namespaces' : 'o namespace'} ${listed(spaces)}.`, label: 'Ler o cluster todo', run: other([], 'Li o cluster todo. Confira o texto antes de enviar.') }
       : base.length ? { text: 'Li o cluster todo.', label: `Ler só ${listed(base)}`, run: other(base, `Li só ${listed(base)}. Confira o texto antes de enviar.`) } : { text: 'Li o cluster todo. Para ver só um namespace, cite o nome dele na pergunta.' },
     moved: moved(c, base, topic),
@@ -156,7 +153,7 @@ async function consult(c, { q, topic, spaces }, signal, notice) {
 /** O texto já conferido vai para um agente novo na conversa: a pessoa confere para onde. */
 function introduce(c, q) {
   const { text } = dataOf(c);
-  review({ ctx: c.ctx, title: 'Enviar para outro agente', over: c.over, known: c.ips, compose: () => text, moved: moved(c, aim(c, q)), notice: 'Um dos agentes ainda não recebeu os dados desta conversa. As perguntas e respostas anteriores também vão para ele.',
+  review({ ctx: c.ctx, to: answering(c), keep: keep(c), title: 'Enviar para outro agente', over: c.over, known: c.ips, compose: () => text, moved: moved(c, aim(c, q)), notice: 'Um dos agentes ainda não recebeu os dados desta conversa. As perguntas e respostas anteriores também vão para ele.',
     field: { label: 'O que você quer saber?', value: q, required: true },
     onSend: ({ to, text: now, said, ips }) => {
       Object.assign(c, { ips, hosts: [...new Set([...c.hosts, ...to.filter((a) => !a.local).map((a) => a.host)])] });
@@ -168,7 +165,7 @@ async function ask(topic) {
   if (!c?.ctx || c.reading || busy(c)) return;
   if (!topic && !q) { input.focus(); return; }
   if (!await anyAgent()) return;
-  const to = picked(), ac = c.reading = new AbortController();
+  const to = answering(c), ac = c.reading = new AbortController();
   say(); drawFoot();
   try {
     await learnNames(c, ac.signal);
@@ -218,11 +215,11 @@ function turnView(c, turn) {
   const grid = (l) => h('div.aians', null, l.map((a) => card(c, turn, a))), rounds = h('div', null, grid(turn.answers.filter((a) => !a.check)), turn.answers.filter((a) => a.check).map((a) => grid([a]))), foot = h('div.chips'); // a comparação ocupa a linha toda
   const sent = turn.text && h('pre', { hidden: true }, turn.text), see = sent && h('button', { type: 'button', onclick: () => { sent.hidden = !sent.hidden; see.textContent = sent.hidden ? 'Ver o que foi enviado' : 'Esconder'; } }, 'Ver o que foi enviado');
   turn.sync = () => {
-    const ok = replies(turn), judge = ok[0]?.agent;
-    foot.replaceChildren(...(ok.length > 1 && !busy(c) && !turn.answers.some((a) => a.check) ? [h('button', { type: 'button', title: `${judge.name} recebe o mesmo texto e as respostas dos outros`, onclick: () => {
+    const ok = replies(turn), judge = ok[0]?.agent, name = judge && (ok.filter((r) => r.agent.name === judge.name).length > 1 ? signed(judge) : judge.name);
+    foot.replaceChildren(...(ok.length > 1 && !busy(c) && !turn.answers.some((a) => a.check) ? [h('button', { type: 'button', title: `${name} recebe o mesmo texto e as respostas dos outros`, onclick: () => {
       const a = { agent: judge, check: true };
       turn.answers.push(a); rounds.append(grid([a])); run(c, turn, a); rounds.lastChild.scrollIntoView({ block: 'nearest' });
-    } }, `Pedir a ${judge.name} que compare as respostas`)] : []));
+    } }, `Pedir a ${name} que compare as respostas`)] : []));
   };
   turn.sync();
   return turn.el = h('section.turn', null, h('div.mine', { title: new Date(turn.at).toLocaleString('pt-BR') }, turn.ask && h('b', null, turn.ask), turn.question && h('p', null, turn.question)),
@@ -231,7 +228,7 @@ function turnView(c, turn) {
 
 // ---------- painel ----------
 const input = h('textarea', { rows: 2, maxLength: 4000, ariaLabel: 'Mensagem' }), go = h('button.primary', { type: 'submit' }), top = h('div.about'), talk = h('div.talk'), foot = h('div.lines'), who = h('div.chips'), msg = h('div', { role: 'status' });
-const compose = h('form.compose', { onsubmit: (e) => { e.preventDefault(); ask(); } }, msg, foot, input, h('div.rowx', null, who, h('span.grow'), go));
+const compose = h('form.compose', { onsubmit: (e) => { e.preventDefault(); ask(); } }, msg, foot, input, h('div.rowx', null, who, go));
 const say = (text = '') => { msg.className = text ? 'error' : ''; msg.textContent = text; };
 const small = (label, onclick, title) => h('button', { type: 'button', onclick, title }, label);
 const wide = small('Expandir', () => expand(!panel.classList.contains('max')));
@@ -243,10 +240,39 @@ input.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposin
 panel.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeChat(); } };
 fab.onclick = () => openChat();
 
-/** Agentes marcados, ou todos se nenhum dos últimos usados estiver ativo. */
-function picked() { const all = activeAgents(), last = store.get('aiPicked', []), on = all.filter((a) => last.includes(a.id)); return on.length ? on : all; }
+/** Lista com os modelos de todos os agentes ativos. now: o que está em uso ali; onPick({ id, model }). */
+function choose(anchor, now, onPick) {
+  const all = activeAgents(), def = defaultAgent(), used = answering(chat);
+  const redraw = picker(anchor, { placeholder: 'Buscar ou digitar o nome do modelo…', onPick: async (v) => {
+    if (!v.act) { onPick(v); return; }
+    await v.act(); if (anchor.isConnected) choose(anchor, now, onPick);
+  }, items: () => {
+    const typed = $('#pop input').value.trim(), note = (label, act) => ({ value: { act }, label, search: '' });
+    const rows = all.map((a) => {
+      const got = modelsOf(a), names = [...new Set([a.model, ...[def, ...used].filter((x) => x.id === a.id).map((x) => x.model), ...(got.models ?? [])])];
+      return { a, got, names };
+    });
+    return [
+      ...rows.flatMap(({ a, names }) => names.map((model) => ({ value: { id: a.id, model }, label: `${a.name} · ${model}`, search: `${a.name} ${model}`, current: !!now && same(now, { id: a.id, model }), extra: () => same(def, { id: a.id, model }) && h('span.dim', null, 'padrão') }))),
+      ...rows.flatMap(({ a, got }) => (got.busy ? [note(`Buscando os outros modelos de ${a.name}…`, () => {})] : got.typed ? [note(`${a.name}: para usar outro modelo, digite o nome acima`, () => {})] : got.locked ? [note(`${a.name}: abra o cofre para ver os outros modelos`, () => openVault().catch((e) => toast(e.message)))]
+        : got.error ? [note(`${a.name}: não consegui listar os modelos. Clique para tentar de novo. ${got.error}`, () => {})] : [])),
+      ...(typed ? rows.filter(({ names }) => !names.includes(typed)).map(({ a }) => ({ value: { id: a.id, model: typed }, label: `Usar "${typed}" em ${a.name}`, search: typed })) : []),
+    ];
+  } });
+  for (const a of all) loadModels(a).then(redraw);
+  redraw();
+}
+/** Quem responde: um modelo por padrão, e dá para juntar outros para comparar. Trocar vale da próxima pergunta em diante. */
+function drawWho(c, on) {
+  const def = defaultAgent(), set = (l) => { c.to = choice(l.filter((a, i) => l.findIndex((b) => same(a, b)) === i)); drawFoot(); };
+  who.replaceChildren(...on.map((a, i) => h('span.model', null,
+    h('button', { type: 'button', title: `${a.name} · ${a.model}\n${a.local ? 'neste computador' : a.host}\nClique para trocar de modelo. A conversa continua.`, ariaHasPopup: 'listbox', onclick: (e) => choose(e.currentTarget, a, (v) => set(on.with(i, v))) }, h('b', null, a.name), h('span', null, a.model), ' ▾'),
+    on.length > 1 && h('button', { type: 'button', ariaLabel: `Tirar ${signed(a)}`, title: 'Tirar da conversa', onclick: () => set(on.toSpliced(i, 1)) }, '✕'))),
+  ...(on.length ? [small('+ Comparar', (e) => choose(e.currentTarget, null, (v) => set([...on, v])), 'Perguntar também a outro modelo')] : []),
+  ...(on.length === 1 && !same(on[0], def) ? [small('Tornar padrão', () => makeDefault(on[0]).catch((e) => toast(e.message)), 'As conversas novas passam a começar com este modelo')] : []));
+}
 function drawFoot() {
-  const c = chat, all = activeAgents(), on = picked(), wait = !!c && busy(c), data = c && dataOf(c);
+  const c = chat, all = activeAgents(), on = answering(c), wait = !!c && busy(c), data = c && dataOf(c);
   compose.hidden = listing;
   past.classList.toggle('on', listing);
   if (listing) return;
@@ -258,11 +284,7 @@ function drawFoot() {
   else if (data) lines.push(h(`span.${Date.now() - data.at > OLD ? 'warnc' : 'dim'}`, null, `Dados: ${data.over}, lidos ${when(data.at)}.`), small('Ler de novo', () => { c.again = true; drawFoot(); }, 'Na próxima pergunta, lê o cluster outra vez'));
   if (c?.unsaved && !wait) lines.push(h('span.warnc', null, c.unsaved === 'locked' ? 'Esta conversa não está guardada.' : `Não consegui guardar: ${c.unsaved}`), c.unsaved === 'locked' && small('Guardar no cofre', () => openVault().then(() => { for (const x of live.values()) if (x.unsaved) save(x); }, (e) => toast(e.message))));
   foot.replaceChildren(...lines.filter(Boolean));
-  who.replaceChildren(...(all.length > 1 ? all.map((a) => h('button', { type: 'button', className: on.includes(a) ? 'pickd' : '', ariaPressed: String(on.includes(a)), title: `${a.model} · ${a.local ? 'neste computador' : a.host}`, onclick: () => {
-    const next = on.includes(a) ? on.filter((x) => x !== a) : [...on, a];
-    if (next.length) store.set('aiPicked', next.map((x) => x.id)); else toast('Deixe ao menos um agente marcado.');
-    drawFoot();
-  } }, a.name)) : all.map((a) => h('span.dim', null, `${a.name} · ${a.model}`))));
+  drawWho(c, c?.ctx ? on : []);
   input.disabled = !c?.ctx || !all.length; go.disabled = input.disabled || wait || !!c.reading;
   input.placeholder = data ? 'Perguntar mais sobre isto…' : c?.ref ? `Perguntar sobre ${nameOf(c.ref)}…` : 'Exemplo: por que o namespace loja está lento?';
   go.textContent = wait ? 'Respondendo…' : 'Enviar';
@@ -312,13 +334,13 @@ async function clear() {
   chat = fresh(where().ctx); draw();
 }
 async function show(id, focus = true) {
-  const c = live.get(id) ?? await api('ai/chat', { id }).then((d) => ({ ...fresh(d.ctx), ...d, ips: new Map(d.ips) }));
+  const c = live.get(id) ?? await api('ai/chat', { id }).then((d) => ({ ...fresh(d.ctx), ...d, to: lastPicks(d.turns), ips: new Map(d.ips) }));
   if (c !== chat) chat?.reading?.abort();
   live.set(id, c); chat = c; listing = false;
   draw(); talk.scrollTop = talk.scrollHeight; if (focus) input.focus();
 }
 function newChat(about) {
-  if (chat && !chat.reading && !chat.turns.length && !about && !chat.ref && chat.ctx?.id === where().ctx?.id) { listing = false; draw(); input.focus(); return; }
+  if (chat && !chat.reading && !chat.turns.length && !about && !chat.ref && chat.ctx?.id === where().ctx?.id) { listing = false; chat.to = null; draw(); input.focus(); return; }
   chat?.reading?.abort();
   chat = fresh(where().ctx, about); listing = false;
   draw(); input.focus();

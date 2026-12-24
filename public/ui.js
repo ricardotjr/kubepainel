@@ -70,11 +70,12 @@ export function age(ts) {
   return `${Math.floor(s / 86400)}d`;
 }
 
-/** Lista com busca, navegável por teclado. Abre no item com `current`, que também leva a marca ✓. */
+let opened = null; // a lista que está na tela
+/** Lista com busca, navegável por teclado. Abre no item com `current`, que também leva a marca ✓. Devolve como desenhar de novo, que não faz nada se outra lista já tomou o lugar. */
 export function picker(anchor, { placeholder, items, onPick, free }) {
   const pop = $('#pop'), input = $('input', pop), box = $('[role=listbox]', pop);
-  const r = anchor.getBoundingClientRect();
-  pop.style.left = `${r.left}px`; pop.style.top = `${r.bottom + 4}px`;
+  const r = anchor.getBoundingClientRect(), me = opened = {}, above = r.top > innerHeight - r.bottom && innerHeight - r.bottom < 360; // perto do rodapé, abre para cima
+  pop.style.top = above ? 'auto' : `${r.bottom + 4}px`; pop.style.bottom = above ? `${innerHeight - r.top + 4}px` : 'auto';
   input.value = ''; input.placeholder = placeholder;
   let cur = 0, shown = [], moved = false;
   const draw = () => {
@@ -98,7 +99,7 @@ export function picker(anchor, { placeholder, items, onPick, free }) {
     else if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus(); return; } else return;
     moved = true; e.preventDefault(); draw();
   };
-  pop.hidden = false; draw(); input.focus();
+  pop.hidden = false; pop.style.left = `${Math.max(4, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`; draw(); input.focus();
   setTimeout(() => document.addEventListener('mousedown', outside));
-  return draw;
+  return () => { if (me === opened && !pop.hidden) draw(); };
 }

@@ -202,10 +202,16 @@ A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pr
 
 1. Clique no botão redondo no canto de baixo da tela. O chat abre ao lado, e você continua usando o resto do painel. Para falar de um componente, abra-o e clique em **Analisar com IA**.
 2. Escreva uma pergunta ou comece por um tipo de análise. Enter envia, Shift+Enter quebra a linha. A resposta olha o cluster todo; cite um ou mais namespaces para olhar só eles, como em "por que o namespace loja está lento?".
-3. Na primeira pergunta, o painel lê o cluster e mostra o que seria enviado. A janela diz se ele leu o cluster todo ou só os namespaces citados, e permite trocar. Desmarque partes, edite o texto, escolha os agentes e envie.
+3. Na primeira pergunta, o painel lê o cluster e mostra o que seria enviado. A janela diz se ele leu o cluster todo ou só os namespaces citados, e permite trocar. Desmarque partes, edite o texto, marque outros modelos se quiser e envie.
 4. Continue perguntando. As próximas perguntas usam os mesmos dados, sem abrir a janela de novo. Ela volta quando o painel lê o cluster outra vez, porque você citou outro namespace ou clicou em **Ler de novo**, e quando entra um agente de um endereço que ainda não recebeu os dados.
 
-Com mais de um agente, escolha quem responde embaixo do campo de texto. Com duas ou mais respostas, um deles pode compará-las. **Expandir** mostra as respostas lado a lado.
+**Escolher o modelo:** as conversas novas começam com o modelo padrão, que aparece embaixo do campo de texto.
+
+- Clique nele para trocar, a qualquer momento da conversa. A lista traz os modelos que cada agente ativo alcança; se o seu não aparecer, digite o nome. O modelo novo recebe os mesmos dados e a conversa até ali.
+- A troca vale só para aquela conversa. **Tornar padrão** faz as próximas começarem com o modelo escolhido. Em **Agentes de IA**, dá para trocar o agente padrão.
+- **+ Comparar** manda a pergunta também a outro modelo, do mesmo agente ou de outro. Com duas ou mais respostas, um deles pode compará-las. **Expandir** mostra as respostas lado a lado.
+
+**Tipos de análise:**
 
 | Tipo | O que responde |
 | --- | --- |
@@ -235,7 +241,9 @@ Limites:
 
 O que sai do computador:
 
-- Só o texto mostrado na janela, que você pode editar, e a sua pergunta. Em um incidente: o problema, a evidência, o consumo, o fim do log, a linha do tempo e os outros problemas. Em uma análise: as partes marcadas, como manifesto, pods, eventos, consumo, log, rede e permissões. Nas perguntas seguintes, vão de novo o texto e a conversa até ali. Um agente que não respondeu uma pergunta recebe a resposta de outro.
+- Só o texto mostrado na janela, que você pode editar, e a sua pergunta. Em um incidente: o problema, a evidência, o consumo, o fim do log, a linha do tempo e os outros problemas. Em uma análise: as partes marcadas, como manifesto, pods, eventos, consumo, log, rede e permissões. Nas perguntas seguintes, vão de novo o texto e a conversa até ali. Um modelo que não respondeu uma pergunta recebe as respostas dos outros, com o nome de quem respondeu.
+- Trocar de modelo no mesmo endereço não abre a conferência de novo. Em serviços que reúnem modelos de várias empresas, como OpenRouter e LiteLLM, a troca pode mandar os dados para outra empresa.
+- Abrir a lista de modelos pergunta ao provedor quais a sua chave alcança. Nada do cluster vai nesse pedido.
 - O nome do cluster não vai, mas alguns provedores, como o GKE, o colocam no nome dos nós. Nomes de namespaces, pods, serviços e nós vão, e também variáveis de ambiente e o conteúdo de um ConfigMap analisado, menos o que parecer credencial.
 - Ao analisar um Secret, os valores são trocados por marcas antes de o texto ser montado. Se uma aplicação escreveu um segredo no log, ele depende da busca automática abaixo.
 - Senhas, tokens, e-mails, telefones, CPF, CNPJ, cartões e IPs são trocados por marcas como `[oculto]`. A busca é automática e pode falhar: leia antes de enviar.
@@ -378,6 +386,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `public/usageview.js` | colunas de consumo, aba Consumo e tela Uso do cluster |
 | `public/usage.js` | contas do consumo e avisos (usadas também pelo servidor) |
 | `public/chat.js`, `public/topics.js` | chat com IA, histórico e tipos de análise |
+| `public/talk.js` | quem responde em cada conversa e o contexto que cada modelo recebe |
 | `public/ai.js`, `public/markdown.js` | cadastro dos agentes, conferência do envio e leitura do Markdown |
 | `public/brief.js` | texto enviado à IA e ocultação de dados sensíveis |
 | `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |

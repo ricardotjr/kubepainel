@@ -1,14 +1,30 @@
 // Agentes de IA: cadastro, cofre das chaves e a janela que mostra o que vai ser enviado. A conversa fica em chat.js. Tudo opcional.
-import { $, api, h, post, store, toast } from './ui.js';
+import { $, api, h, post, toast } from './ui.js';
 import { redact } from './brief.js';
+import { same, standard } from './talk.js';
 
-let agents = [], providers = {}, file = '', vault = {}, chats = 0, changed = () => {};
+let agents = [], providers = {}, file = '', vault = {}, chats = 0, def = null, changed = () => {};
+const lists = new Map(); // modelos que cada agente alcança, até o cadastro ou o cofre mudar
 
 /** onChange(): chamado quando a lista de agentes muda. */
-export async function setupAi(onChange) { changed = onChange; await refresh(); changed(); }
-export async function refresh() { ({ agents, providers, file, vault, chats = 0 } = await api('ai')); }
+export async function setupAi(onChange) { changed = () => { lists.clear(); onChange(); }; await refresh(); changed(); }
+export async function refresh() { ({ agents, providers, file, vault, chats = 0, standard: def } = await api('ai')); }
 export const aiReady = () => agents.some((a) => a.on);
 export const activeAgents = () => agents.filter((a) => a.on);
+/** Quem responde quando a conversa não escolheu ninguém, já com o modelo. */
+export const defaultAgent = () => standard(activeAgents(), def);
+export async function makeDefault({ id, model }) { await post('ai/default', { id, model }); await refresh(); changed(); }
+/** { models, busy, error, locked } do agente. typed: o provedor não tem lista, e o nome é digitado. */
+export const modelsOf = (a) => (providers[a.provider].noList ? { typed: true } : lists.get(a.id) ?? {});
+/** Pergunta ao provedor quais modelos a chave alcança. Não pede a senha do cofre: abrir a lista não pode travar em uma janela. */
+export async function loadModels(a) {
+  const got = modelsOf(a);
+  if (got.typed || got.busy || got.models) return;
+  const slot = { busy: true };
+  lists.set(a.id, slot);
+  try { slot.models = await post('ai/models', a); } catch (e) { slot.error = e.message; slot.locked = e.status === 423; }
+  slot.busy = false;
+}
 export const vaultOpen = () => !!vault.open;
 /** Quantas conversas havia no disco na última consulta. */
 export const savedChats = () => chats;
@@ -95,13 +111,14 @@ export async function openAgents(note) {
     } }, 'Testar');
     let sure = false;
     const drop = h('button', { type: 'button', onclick: () => { if (!sure) { sure = true; drop.textContent = 'Confirmar: remover'; return; } act('ai/remove', {}, () => openAgents()); }, onblur: () => { sure = false; drop.textContent = 'Remover'; } }, 'Remover');
-    return h('div.agent', null, h('div', null, h('b', null, a.name), h('div.dim', null, [providers[a.provider].label, a.model].join(' · ')),
+    const first = defaultAgent()?.id === a.id, other = first && defaultAgent().model !== a.model && defaultAgent().model;
+    return h('div.agent', null, h('div', null, h('b', null, a.name), first && h('span.std', null, 'Padrão'), h('div.dim', null, [providers[a.provider].label, a.model, other && `no chat, ${other}`].filter(Boolean).join(' · ')),
       h('div', { className: a.missing || a.exposed || a.lost ? 'warnc' : 'dim' }, a.missing ? `A variável ${a.env} não existe onde o kubepainel foi aberto` : a.lost ? 'Falta a chave. Clique em Editar e digite de novo'
         : `${a.local ? 'Neste computador' : a.host} · ${a.env ? `chave na variável ${a.env}` : a.exposed ? 'chave em texto aberto' : a.saved ? 'chave no cofre' : 'sem chave'}`)),
-    h('label', { title: 'Só os ativos aparecem na análise' }, h('input', { type: 'checkbox', checked: a.on, onchange: async (e) => { const box = e.target, on = box.checked; if (!await act('ai/toggle', { on })) box.checked = !on; } }), 'Ativo'), test, h('button', { type: 'button', onclick: () => form(a) }, 'Editar'), drop);
+    h('label', { title: 'Só os ativos aparecem na análise' }, h('input', { type: 'checkbox', checked: a.on, onchange: async (e) => { const box = e.target, on = box.checked; if (!await act('ai/toggle', { on })) box.checked = !on; } }), 'Ativo'), a.on && !first && h('button', { type: 'button', title: 'As conversas novas começam com o modelo deste agente', onclick: () => act('ai/default', { model: a.model }, () => openAgents()) }, 'Tornar padrão'), test, h('button', { type: 'button', onclick: () => form(a) }, 'Editar'), drop);
   };
   const dlg = frame('Agentes de IA', 'Opcional, para incidentes e análises', [
-    h('p.note', null, 'Com um agente ativo, aparecem o botão do chat, no canto da tela, e Analisar com IA nos incidentes e em cada componente. Sem nenhum, o kubepainel funciona igual.\nNada é enviado sozinho: você vê os dados do cluster antes de eles saírem e escolhe os agentes.'),
+    h('p.note', null, 'Com um agente ativo, aparecem o botão do chat, no canto da tela, e Analisar com IA nos incidentes e em cada componente. Sem nenhum, o kubepainel funciona igual.\nNada é enviado sozinho: você vê os dados do cluster antes de eles saírem e escolhe quem responde.\nO agente padrão responde às conversas novas. No chat, dá para trocar de modelo a qualquer momento.'),
     ...(agents.length ? agents.map(row) : [h('div.empty', null, 'Nenhum agente cadastrado.')]), ...[vaultRow(say)].filter(Boolean)],
   [msg, h('div.dfoot', null, h('span.dim', null, agents.length > 0 && `Cadastro em ${file}${vault.exists ? `, chaves criptografadas em ${vault.file}` : ''}`), h('span.grow'), h('button.primary', { type: 'button', onclick: () => form() }, 'Adicionar agente'))]);
   dlg.dataset.list = '1';
@@ -176,10 +193,11 @@ function form(a) {
 
 /** Mostra o que vai ser enviado e para quem. Nada sai antes do clique em Enviar.
  *  compose(ids): o texto, com as partes marcadas; field: o que a pessoa pode escrever; onSend({ to, text, said, ips }).
+ *  to: quem vem marcado; keep(quem): avisa a escolha quando a janela vai ser trocada por outra.
  *  known: numeração de IPs já usada na conversa, para [IP 1] continuar sendo o mesmo endereço.
  *  scope: { text, label, run } diz o que foi lido e como ler outra coisa; moved(pergunta) devolve como ler de novo, se ela pedir outro alvo. */
-export function review({ ctx, title, over, compose, parts = [], notes = [], field, scope, moved = () => null, notice, known, onSend }) {
-  const list = agents.filter((a) => a.on), { el: msg, say } = status(), last = store.get('aiPicked', []), picked = list.filter((a) => last.includes(a.id)), start = picked.length ? picked : list;
+export function review({ ctx, title, over, compose, parts = [], notes = [], field, scope, moved = () => null, notice, known, to: start, keep, onSend }) {
+  const { el: msg, say } = status(), list = [...start, defaultAgent(), ...activeAgents()].filter((a, i, all) => a && all.findIndex((b) => same(a, b)) === i);
   const boxes = list.map((a) => [a, h('input', { type: 'checkbox', checked: start.includes(a), onchange: () => draw() })]);
   const chosen = () => boxes.filter(([, b]) => b.checked).map(([a]) => a);
   const text = h('textarea.yaml', { spellcheck: false, ariaLabel: 'Texto que será enviado' }), extra = h('textarea', { rows: 2, ariaLabel: field.label, value: field.value ?? '', placeholder: field.placeholder, maxLength: 4000 });
@@ -189,8 +207,7 @@ export function review({ ctx, title, over, compose, parts = [], notes = [], fiel
   /** run(signal, pergunta) lê o cluster de novo e abre outra janela no lugar desta. */
   async function reread(run) {
     const ac = new AbortController(), stop = () => ac.abort();
-    store.set('aiPicked', chosen().map((a) => a.id));
-    busy = true; draw(); $('#dlg').addEventListener('close', stop, { once: true });
+    keep(chosen()); busy = true; draw(); $('#dlg').addEventListener('close', stop, { once: true });
     try { await run(ac.signal, extra.value.trim()); } catch (e) { if (!ac.signal.aborted) say(e.message); }
     $('#dlg').removeEventListener('close', stop); busy = false; draw();
   }
@@ -211,8 +228,8 @@ export function review({ ctx, title, over, compose, parts = [], notes = [], fiel
     sureBox.hidden = !out.length || !risky;
     sureLabel.textContent = `${ctx.env === 'prod' ? 'Este cluster é de produção.' : 'O nome deste cluster não diz se ele é de produção.'} Conferi o texto e ele pode ir para ${out.join(', ')}.`;
     for (const el of [extra, again]) el.disabled = busy;
-    go.disabled = busy || !to.length; go.textContent = busy ? 'Lendo o cluster…' : to.length > 1 ? `Enviar para ${to.length} agentes` : to.length ? `Enviar para ${to[0].name}` : 'Escolha um agente';
-    size.textContent = `${plural(text.value.length, 'caractere', 'caracteres').replace(/\d+/, (n) => Number(n).toLocaleString('pt-BR'))}, cerca de ${(Math.ceil(text.value.length / 3.5 / 100) / 10).toLocaleString('pt-BR')} mil tokens por agente`;
+    go.disabled = busy || !to.length; go.textContent = busy ? 'Lendo o cluster…' : to.length > 1 ? `Enviar para ${to.length} modelos` : to.length ? `Enviar para ${to[0].name}` : 'Escolha quem vai analisar';
+    size.textContent = `${plural(text.value.length, 'caractere', 'caracteres').replace(/\d+/, (n) => Number(n).toLocaleString('pt-BR'))}, cerca de ${(Math.ceil(text.value.length / 3.5 / 100) / 10).toLocaleString('pt-BR')} mil tokens por modelo`;
   }
   text.oninput = () => { edited = true; draw(); };
   go.onclick = () => {
@@ -223,7 +240,6 @@ export function review({ ctx, title, over, compose, parts = [], notes = [], fiel
     if (!sureBox.hidden && !sure.checked) { say('Marque a confirmação para enviar.'); sure.focus(); return; }
     if (!text.value.trim()) { say('Não há nada para enviar.'); return; }
     const to = chosen(), hide = (t) => redact(t.trim(), ips).text;
-    store.set('aiPicked', to.map((a) => a.id));
     const said = hide(extra.value); // antes de entregar ips: a pergunta também pode ter um IP novo
     onSend({ to, text: text.value.trim(), said, ips });
     $('#dlg').close();

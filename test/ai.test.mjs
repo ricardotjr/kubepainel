@@ -190,6 +190,25 @@ test('senha esquecida: o cofre é apagado e o cadastro avisa que falta a chave',
   await agents.save({ id: a.id, provider: 'openai', model: 'm', key: KEY }); assert.equal((await agents.use(a.id)).key, KEY);
   await clear();
 });
+test('modelo padrão do chat: fica no cadastro e acompanha as mudanças dele', async () => {
+  const a = await agents.save({ provider: 'openai', model: 'm', key: KEY }), b = await agents.save({ provider: 'ollama', model: 'x' });
+  assert.equal(agents.standard(), null);
+  assert.deepEqual(await agents.prefer(a.id, 'm-rapido'), { id: a.id, model: 'm-rapido' });
+  await agents.toggle(b.id, false); await agents.save({ id: a.id, provider: 'openai', name: 'Outro nome', model: 'm' });
+  assert.deepEqual(agents.standard(), { id: a.id, model: 'm-rapido' }, 'mexer em outra coisa não perde a escolha');
+  await agents.save({ id: a.id, provider: 'openai', model: 'm2' }); assert.deepEqual(agents.standard(), { id: a.id, model: 'm2' }, 'trocar o modelo no cadastro vale para o chat');
+  await agents.prefer(a.id, 'm2'); await agents.save({ id: a.id, provider: 'openai', model: 'm3' }); assert.equal(agents.standard().model, 'm3', 'o padrão sem outro modelo segue o cadastro');
+  await assert.rejects(agents.prefer('nao-existe', 'm'), { status: 404 });
+  await agents.remove(a.id); assert.equal(agents.standard(), null); assert.ok(!onDisk().includes('padrao'));
+  await clear();
+});
+test('outro modelo do mesmo agente vale só para o pedido', async () => {
+  const a = await agents.save({ provider: 'openai', model: 'm', key: KEY }), used = await agents.use(a.id, ' m-grande ');
+  assert.deepEqual([used.model, used.key, used.url], ['m-grande', KEY, a.url]); assert.equal(agents.list()[0].model, 'm');
+  assert.equal((await agents.use(a.id)).model, 'm');
+  for (const bad of ['', '  ', null, 5, {}]) await assert.rejects(agents.use(a.id, bad), /Escolha o modelo/);
+  await clear();
+});
 test('gravações ao mesmo tempo não se atropelam', async () => {
   const all = await Promise.all([1, 2, 3, 4].map((n) => agents.save({ provider: 'openai', name: `a${n}`, model: 'm', key: `${KEY}${n}` })));
   assert.equal(agents.list().length, 4);
