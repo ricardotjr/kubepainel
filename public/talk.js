@@ -7,7 +7,7 @@ export const withModel = (a, model) => ({ ...a, model, local: !!a.home && !remot
 export const same = (a, b) => a.id === b.id && a.model === b.model;
 /** Escolhas ({ id, model }) que ainda valem, já como agentes. Quem foi removido ou desativado sai. */
 export const resolve = (picks, active) => (picks ?? []).flatMap(({ id, model }) => active.filter((a) => a.id === id).map((a) => withModel(a, model || a.model)));
-/** Quem responde quando ninguém escolheu: o padrão, ou o primeiro ativo se ele não estiver disponível. */
+/** Quem responde quando ninguém escolheu: o padrão, ou o primeiro da lista, que é o Orquestrador quando ele existe. */
 export const standard = (active, def) => resolve(def ? [def] : [], active)[0] ?? active[0];
 /** Quem respondeu a última pergunta, para uma conversa reaberta continuar com o mesmo modelo. */
 export const lastPicks = (turns) => (turns.at(-1)?.answers ?? []).filter((a) => !a.check).map(({ agent: { id, model } }) => ({ id, model }));

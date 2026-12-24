@@ -84,7 +84,10 @@ async function kinds(ctx, refresh) {
 
 const GET = {
   '/api/kubectl': () => status(),
-  '/api/ai': () => ({ providers: PROVIDERS, agents: agents.list(), standard: agents.standard(), crew: agents.crew(), file: agents.FILE, vault: { ...vault.status(), file: VAULT }, chats: chats.count() }),
+  '/api/ai': async () => {
+    await agents.settle().catch(() => {}); // sem permissão de gravar, a tela ainda abre
+    return { providers: PROVIDERS, agents: agents.list(), standard: agents.standard(), crew: agents.crew(), file: agents.FILE, vault: { ...vault.status(), file: VAULT }, chats: chats.count() };
+  },
   '/api/ai/chats': () => chats.list(),
   '/api/ai/chat': (q) => chats.read(q.id),
   '/api/contexts': async () => ({ ...await listContexts(), stale: codeStamp() !== startedWith }),
@@ -214,6 +217,7 @@ const POST = {
   '/api/ai/save': (b) => agents.save(b),
   '/api/ai/toggle': (b) => agents.toggle(b.id, b.on),
   '/api/ai/crew': (b) => agents.assemble(b),
+  '/api/ai/member': (b) => agents.enlist(b.id, b.on),
   '/api/ai/default': (b) => agents.prefer(b.id, b.model),
   '/api/ai/remove': (b) => agents.remove(b.id),
   '/api/ai/vault': (b) => agents.safe(b),

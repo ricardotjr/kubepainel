@@ -199,21 +199,55 @@ test('modelo padrão do chat: fica no cadastro e acompanha as mudanças dele', a
   await agents.save({ id: a.id, provider: 'openai', model: 'm2' }); assert.deepEqual(agents.standard(), { id: a.id, model: 'm2' }, 'trocar o modelo no cadastro vale para o chat');
   await agents.prefer(a.id, 'm2'); await agents.save({ id: a.id, provider: 'openai', model: 'm3' }); assert.equal(agents.standard().model, 'm3', 'o padrão sem outro modelo segue o cadastro');
   await assert.rejects(agents.prefer('nao-existe', 'm'), { status: 404 });
-  await agents.remove(a.id); assert.equal(agents.standard(), null); assert.ok(!onDisk().includes('padrao'));
+  await agents.remove(a.id); assert.equal(agents.standard(), null); assert.ok(!onDisk().includes('inicial'));
   await clear();
 });
-test('equipe do orquestrador: guardada no cadastro, sem chave, e acompanha quem é removido', async () => {
+const marked = () => agents.crew().team.map((t) => t.id);
+const many = async (n) => { const l = []; for (let i = 0; i < n; i++) l.push(await agents.save({ provider: 'ollama', name: `a${i}`, model: `m${i}` })); return l; };
+test('Orquestrador: a pessoa marca quem participa, até 4', async () => {
+  const [a, b, c, d, e] = await many(5);
+  await agents.assemble({ team: [{ id: a.id }, { id: b.id }] });
+  assert.deepEqual((await agents.enlist(c.id, true)).team.map((t) => t.id), [a.id, b.id, c.id]); await agents.enlist(c.id, true); assert.equal(marked().length, 3, 'marcar de novo não repete');
+  await agents.save({ id: d.id, provider: 'ollama', name: 'a3', model: 'm3', crew: true }); assert.deepEqual([marked().length, agents.crew().drawn], [4, false]);
+  await assert.rejects(agents.enlist(e.id, true), /até 4 modelos/); await assert.rejects(agents.save({ id: e.id, provider: 'ollama', model: 'novo', crew: true }), /até 4 modelos/); assert.equal(agents.list()[4].model, 'm4', 'recusado, nada é gravado');
+  await agents.save({ id: a.id, provider: 'ollama', name: 'a0', model: 'outro' }); assert.equal(marked()[0], a.id, 'editar sem tocar na caixa mantém');
+  await agents.save({ id: a.id, provider: 'ollama', name: 'a0', model: 'outro', crew: false }); assert.deepEqual(marked(), [b.id, c.id, d.id]);
+  await agents.enlist(b.id, false); await agents.remove(c.id); assert.deepEqual([marked(), agents.crew().drawn], [[d.id], false], 'com um marcado não há sorteio');
+  await assert.rejects(agents.enlist('nao-existe', true), { status: 404 });
+  await clear();
+});
+test('Orquestrador: sem ninguém marcado, sorteia entre os ativos e deixa marcado no cadastro', async () => {
+  await many(1); assert.deepEqual(agents.crew(), { team: [], drawn: false }, 'com um agente só não há o que dividir');
+  await clear();
+  const all = await many(6), off = all[5]; await agents.toggle(off.id, false);
+  const seen = new Set();
+  for (let i = 0; i < 60; i++) {
+    for (const id of new Set(marked())) await agents.enlist(id, false).catch(() => {});
+    const { team, drawn } = agents.crew();
+    if (drawn) { assert.equal(new Set(team.map((t) => t.id)).size, 4); for (const t of team) seen.add(t.id); }
+  }
+  assert.ok(seen.size > 4 && !seen.has(off.id), 'o sorteio varia e só pega os ativos');
+  const { team } = await agents.assemble({ draw: true }); assert.equal(team.length, 4); assert.deepEqual(agents.crew().team, team, 'fica gravado, não sorteia a cada leitura');
+  await clear();
+});
+test('Orquestrador: desativar todos os marcados leva a outro sorteio, e um cadastro antigo também', async () => {
+  const [a, b, c, d] = await many(4);
+  await agents.assemble({ team: [{ id: a.id }, { id: b.id }] }); await agents.toggle(a.id, false); assert.deepEqual(marked(), [a.id, b.id], 'um desativado continua marcado');
+  await agents.toggle(b.id, false); assert.deepEqual([marked().sort(), agents.crew().drawn], [[c.id, d.id].sort(), true]);
+  const old = JSON.parse(readFileSync(agents.FILE, 'utf8')); delete old.orquestrador; old.padrao = { id: c.id }; writeFileSync(agents.FILE, JSON.stringify(old));
+  assert.equal(agents.standard(), null, 'o padrão escolhido antes do Orquestrador deixa de valer'); await agents.settle(); assert.deepEqual([marked().length, agents.crew().drawn], [2, true]);
+  const now = onDisk(); await agents.settle(); assert.equal(onDisk(), now, 'com alguém marcado, abrir a tela não grava nada');
+  await clear();
+});
+test('Orquestrador: detalhes guardados sem chave, e pedido errado não muda nada', async () => {
   const a = await agents.save({ provider: 'openai', model: 'm', key: KEY }), b = await agents.save({ provider: 'ollama', model: 'x' });
-  assert.equal(agents.crew(), null);
-  const crew = await agents.assemble({ chief: { id: a.id, model: 'm-grande' }, team: [{ id: a.id, model: '', good: ' ler\n logs ' }, { id: b.id, model: 'x' }] });
-  assert.deepEqual(crew, { chief: { id: a.id, model: 'm-grande', good: '' }, team: [{ id: a.id, model: '', good: 'ler logs' }, { id: b.id, model: '', good: '' }] }); assert.ok(!JSON.stringify(crew).includes(KEY));
-  await agents.prefer('orquestrador'); assert.deepEqual(agents.standard(), { id: 'orquestrador', model: '' });
-  await agents.toggle(b.id, false); assert.deepEqual(agents.crew(), crew, 'mexer em outra coisa não desfaz a equipe');
-  for (const [body, why] of [[{ team: [] }, /ao menos um modelo/], [{ chief: { id: a.id }, team: [{ id: a.id, model: 'm' }] }, /dois modelos diferentes/], [{ chief: { id: a.id }, team: Array(7).fill({ id: b.id }) }, /até 6/], [{ team: [{ id: b.id }] }, { status: 404 }], [{ chief: { id: a.id }, team: [null] }, { status: 404 }]]) await assert.rejects(agents.assemble(body), why);
-  assert.deepEqual(agents.crew(), crew, 'um pedido errado não muda nada');
-  await agents.remove(a.id); assert.deepEqual(agents.crew(), { chief: null, team: [{ id: b.id, model: '', good: '' }] });
-  assert.equal(await agents.assemble({ auto: true }), null); assert.ok(!onDisk().includes('equipe'));
-  await agents.prefer(b.id, 'x'); await clear();
+  const crew = await agents.assemble({ team: [{ id: a.id, model: 'm-grande' }, { id: a.id, model: 'm', good: ' ler\n logs ' }, { id: b.id }, { id: b.id, model: 'x' }] });
+  assert.deepEqual(crew, { team: [{ id: a.id, model: 'm-grande', good: '' }, { id: a.id, model: '', good: 'ler logs' }, { id: b.id, model: '', good: '' }], drawn: false }); assert.ok(!JSON.stringify(crew).includes(KEY));
+  for (const [body, why] of [[{ team: [] }, /dois modelos/], [{ team: [{ id: a.id }, { id: a.id, model: 'm' }] }, /dois modelos diferentes/], [{ team: Array(5).fill({ id: b.id }) }, /até 4/], [{ team: [{ id: 'x' }] }, { status: 404 }], [{ team: [null] }, { status: 404 }], [{}, /inválido/]]) await assert.rejects(agents.assemble(body), why);
+  assert.deepEqual(agents.crew(), crew);
+  await agents.save({ id: a.id, provider: 'openai', model: 'm-grande' }); assert.equal(agents.crew().team.length, 2, 'dois lugares que viraram o mesmo modelo contam como um');
+  await agents.prefer(b.id, 'x'); assert.equal(agents.standard().id, b.id); await agents.prefer('orquestrador'); assert.equal(agents.standard(), null);
+  await clear();
 });
 test('outro modelo do mesmo agente vale só para o pedido', async () => {
   const a = await agents.save({ provider: 'openai', model: 'm', key: KEY }), used = await agents.use(a.id, ' m-grande ');

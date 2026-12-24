@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CREW, TASKS, TEAM, crewOf, goal, joinText, outside, planText, readPlan, sections, taskText } from '../public/crew.js';
+import { CREW, TASKS, TEAM, crewNames, crewOf, crewTeam, goal, joinText, outside, planText, readPlan, sections, taskText } from '../public/crew.js';
 import { standard } from '../public/talk.js';
 import { instructions } from '../lib/prompts.mjs';
 
@@ -9,39 +9,46 @@ const C = { ...A, id: 'c', name: 'GPT', model: 'gpt', host: 'api.openai.com' };
 const TEXT = 'Situação em 10:00.\nAlvo da análise: Namespace loja.\n\n===== Workloads =====\npedidos: 0 de 2\n\n===== Rede =====\nnenhuma NetworkPolicy';
 const plan = (tarefas) => JSON.stringify({ tarefas });
 
-test('equipe: sem escolha, todos os ativos; precisa de dois modelos diferentes', () => {
-  const c = crewOf([A, B, C], null, A);
-  assert.deepEqual([c.id, c.chief.id, c.team.map((a) => a.id), c.members.length], [CREW, 'a', ['a', 'b', 'c'], 3]);
-  assert.equal(crewOf([A], null, A), null); assert.equal(crewOf([], null, undefined), null);
-  assert.deepEqual(crewOf([A], { chief: { id: 'a', model: 'opus' }, team: [{ id: 'a', model: 'haiku', good: 'logs' }] }, A).team.map((a) => [a.model, a.good]), [['haiku', 'logs']], 'dois modelos do mesmo agente bastam');
-  assert.equal(crewOf(Array.from({ length: 9 }, (_, i) => ({ ...A, id: `x${i}` })), null, A).team.length, TEAM);
+const team = (...l) => ({ team: l.map(([a, model = '', good = '']) => ({ id: a.id, model, good })) });
+
+test('quem participa: só os marcados e ativos, na ordem, e o primeiro coordena', () => {
+  const c = crewOf([A, B, C], team([C], [B, 'qwen'], [A, '', 'logs']));
+  assert.deepEqual([c.id, c.chief.id, c.team.map((a) => a.model), c.team[2].good], [CREW, 'c', ['gpt', 'qwen', 'opus'], 'logs']);
+  const less = crewOf([A, B], team([C], [B], [A])); assert.deepEqual([less.chief.id, less.team.length], ['b', 2], 'sem o primeiro, o seguinte coordena');
+  assert.equal(crewOf([A, B], team([A])), null, 'um só não divide nada'); assert.equal(crewOf([A, B], team([A], [A, 'opus'])), null, 'o mesmo modelo duas vezes é um só');
+  assert.equal(crewOf([A], null), null); assert.equal(crewOf([], team([A], [B])), null);
+  assert.deepEqual(crewOf([A], team([A], [A, 'haiku'])).team.map((a) => a.model), ['opus', 'haiku'], 'dois modelos do mesmo agente bastam');
 });
-test('equipe escolhida: quem foi desativado sai, e sem ninguém volta a valer a automática', () => {
-  const saved = { chief: { id: 'c', model: 'gpt' }, team: [{ id: 'b', model: 'qwen', good: '' }, { id: 'a', model: 'opus', good: '' }] };
-  assert.deepEqual(crewOf([A, B, C], saved, A).team.map((a) => a.model), ['qwen', 'opus']);
-  const less = crewOf([A, B], saved, A); assert.deepEqual([less.chief.id, less.team.length], ['a', 2], 'sem o chefe, coordena o padrão');
-  assert.deepEqual(crewOf([A, C], { chief: { id: 'a' }, team: [{ id: 'b' }] }, A).team.map((a) => a.id), ['a', 'c']);
+test('o limite é de 4 modelos', () => {
+  const l = Array.from({ length: 9 }, (_, i) => ({ ...A, id: `x${i}` }));
+  assert.equal(TEAM, 4); assert.equal(crewOf(l, team(...l.map((a) => [a]))).team.length, 4);
 });
-test('a conferência mostra todos os endereços que a equipe usa, e "neste computador" só se todos ficarem nele', () => {
-  assert.deepEqual(outside(crewOf([A, B, C], null, A)), ['api.anthropic.com', 'api.openai.com']); assert.deepEqual(outside(A), ['api.anthropic.com']);
-  assert.equal(crewOf([A, B], null, B).local, false); assert.equal(crewOf([B, { ...B, id: 'd', model: 'qwen' }], null, B).local, true);
-  assert.deepEqual(outside(crewOf([B], { chief: { id: 'b', model: 'llama' }, team: [{ id: 'b', model: 'gpt-oss:120b-cloud' }] }, B)), ['localhost:11434'], 'modelo de nuvem do Ollama sai do computador');
+test('na seleção aparece só o nome dos modelos, e o do agente quando dois têm o mesmo', () => {
+  assert.equal(crewOf([A, B, C], team([A], [B], [C])).note, 'opus, llama, gpt');
+  assert.deepEqual(crewNames(crewTeam([A, B, { ...A, id: 'z', name: 'Outro' }], team([A], [B], [{ id: 'z' }]))), ['Claude (opus)', 'llama', 'Outro (opus)']);
 });
-test('o orquestrador pode ser o padrão, e sem equipe o padrão volta a ser um agente', () => {
-  assert.equal(standard([A, B, crewOf([A, B], null, A)], { id: CREW, model: '' }).id, CREW); assert.equal(standard([A], { id: CREW, model: '' }).id, 'a');
+test('a conferência mostra todos os endereços usados, e "neste computador" só se todos ficarem nele', () => {
+  assert.deepEqual(outside(crewOf([A, B, C], team([A], [B], [C]))), ['api.anthropic.com', 'api.openai.com']); assert.deepEqual(outside(A), ['api.anthropic.com']);
+  assert.equal(crewOf([A, B], team([A], [B])).local, false); assert.equal(crewOf([B], team([B], [B, 'qwen'])).local, true);
+  assert.deepEqual(outside(crewOf([B], team([B], [B, 'gpt-oss:120b-cloud']))), ['localhost:11434'], 'modelo de nuvem do Ollama sai do computador');
+});
+test('o Orquestrador é o padrão quando ninguém escolheu outro ou quando o escolhido saiu', () => {
+  const all = [crewOf([A, B], team([A], [B])), A, B];
+  assert.equal(standard(all, null).id, CREW); assert.equal(standard(all, { id: 'b', model: 'qwen' }).model, 'qwen'); assert.equal(standard(all, { id: 'foi-embora' }).id, CREW);
+  assert.equal(standard([A, B], null).id, 'a', 'sem Orquestrador, o primeiro ativo');
 });
 test('dividir: quem coordena vê a equipe e o começo de cada parte, não os dados inteiros', () => {
-  const team = crewOf([A, B], { chief: { id: 'a' }, team: [{ id: 'a' }, { id: 'b', good: 'ler logs' }] }, A), long = sections(`${TEXT}\n\n===== Log =====\n${'x'.repeat(50_000)}`), t = planText(team, long, ['fim']);
+  const crew = crewOf([A, B], team([A], [B, '', 'ler logs'])), long = sections(`${TEXT}\n\n===== Log =====\n${'x'.repeat(50_000)}`), t = planText(crew, long, ['fim']);
   for (const s of ['1. Claude (opus)', '2. Ollama (llama). Bom em: ler logs', 'Alvo da análise: Namespace loja.', '--- Parte 1: Workloads', '--- Parte 3: Log, 50000 caracteres ---', '(continua)']) assert.ok(t.includes(s), s);
   assert.ok(t.length < 3000 && t.endsWith('fim'));
 });
 test('ler a divisão: aceita JSON com texto em volta e ignora o que não existe', () => {
-  const team = crewOf([A, B], null, A), data = sections(TEXT);
-  const got = readPlan(`Aqui está:\n\`\`\`json\n${plan([{ quem: 2, tarefa: ' ver\n a rede ', partes: [2, 2, 9] }, { quem: '1', tarefa: 'ver pods' }, { quem: 7, tarefa: 'ninguém' }, { quem: 1, tarefa: ' ' }, null])}\n\`\`\``, team, data);
+  const crew = crewOf([A, B], team([A], [B])), data = sections(TEXT);
+  const got = readPlan(`Aqui está:\n\`\`\`json\n${plan([{ quem: 2, tarefa: ' ver\n a rede ', partes: [2, 2, 9] }, { quem: '1', tarefa: 'ver pods' }, { quem: 7, tarefa: 'ninguém' }, { quem: 1, tarefa: ' ' }, null])}\n\`\`\``, crew, data);
   assert.deepEqual(got.map((s) => [s.who.id, s.task, s.parts]), [['b', 'ver a rede', [1]], ['a', 'ver pods', [0, 1]]], 'sem partes, vão todas');
-  assert.equal(readPlan(plan(Array(9).fill({ quem: 1, tarefa: 't' })), team, data).length, TASKS); assert.equal(readPlan(plan([{ quem: 1, tarefa: 'x'.repeat(5000) }]), team, data)[0].task.length, 600);
-  assert.deepEqual(readPlan(plan([]), team, data), [], 'preferiu responder sozinho');
-  for (const bad of ['vou dividir assim', '{"tarefas":"todas"}', '{', 'null', plan([{ quem: 9, tarefa: 'x' }])]) assert.equal(readPlan(bad, team, data), null, bad);
+  assert.equal(readPlan(plan(Array(9).fill({ quem: 1, tarefa: 't' })), crew, data).length, TASKS); assert.equal(readPlan(plan([{ quem: 1, tarefa: 'x'.repeat(5000) }]), crew, data)[0].task.length, 600);
+  assert.deepEqual(readPlan(plan([]), crew, data), [], 'preferiu responder sozinho');
+  for (const bad of ['vou dividir assim', '{"tarefas":"todas"}', '{', 'null', plan([{ quem: 9, tarefa: 'x' }])]) assert.equal(readPlan(bad, crew, data), null, bad);
 });
 test('cada tarefa leva só as partes dela e diz quais ficaram de fora', () => {
   const data = sections(TEXT), t = taskText(data, [1]);

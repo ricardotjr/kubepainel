@@ -1,24 +1,23 @@
-// Orquestrador: um modelo divide a pergunta, cada um da equipe faz uma parte e o primeiro junta tudo. Aqui fica o que não depende da tela.
+// Orquestrador: o primeiro modelo da equipe divide a pergunta, cada um faz uma parte e o primeiro junta tudo. Aqui fica o que não depende da tela.
 import { resolve, same, signed } from './talk.js';
 import { TOPICS } from './topics.js';
 
 export const CREW = 'orquestrador';
-/** Tarefas por pergunta, modelos na equipe, e quanto de cada parte dos dados quem coordena vê para dividir. */
-export const TASKS = 4, TEAM = 6, PEEK = 1200;
+/** Tarefas por pergunta, limite de modelos no Orquestrador, e quanto de cada parte dos dados quem coordena vê para dividir. */
+export const TASKS = 4, TEAM = 4, PEEK = 1200;
 const unique = (l) => l.filter((a, i) => l.findIndex((b) => same(a, b)) === i);
 
-/** O orquestrador como um item da lista de modelos, ou null se não houver dois modelos para trabalhar.
- *  saved: { chief, team } escolhidos pela pessoa; sem isso, todos os agentes ativos, coordenados por `lead`. */
-export function crewOf(active, saved, lead) {
-  const pick = (l) => l.flatMap((t) => resolve([t], active).map((a) => ({ ...a, good: t.good ?? '' })));
-  const chosen = pick(saved?.team ?? []), team = unique(chosen.length ? chosen : pick(active.map(({ id }) => ({ id })))).slice(0, TEAM);
-  const chief = resolve(saved?.chief ? [saved.chief] : [], active)[0] ?? lead, members = chief ? unique([chief, ...team]) : [];
-  if (members.length < 2) return null;
-  const home = members.every((a) => a.local);
-  return { id: CREW, name: 'Orquestrador', model: '', note: `${members.length} modelos`, chief, team, members, home, local: home };
+/** Os marcados que podem trabalhar agora, na ordem. saved: { team: [{ id, model, good }] }, do cadastro. */
+export const crewTeam = (active, saved) => unique((saved?.team ?? []).flatMap((t) => resolve([t], active).map((a) => ({ ...a, good: t.good ?? '' })))).slice(0, TEAM);
+/** Só os nomes dos modelos. O do agente entra quando dois têm o mesmo modelo. */
+export const crewNames = (team) => team.map((a) => (team.some((b) => b !== a && b.model === a.model) ? signed(a) : a.model));
+/** O orquestrador como um item da lista de modelos, ou null se não houver dois modelos para trabalhar. */
+export function crewOf(active, saved) {
+  const team = crewTeam(active, saved), local = team.every((a) => a.local);
+  return team.length < 2 ? null : { id: CREW, name: 'Orquestrador', model: '', note: crewNames(team).join(', '), chief: team[0], team, home: local, local };
 }
 /** Endereços de fora deste computador que recebem os dados quando este item responde. */
-export const outside = (a) => [...new Set((a.members ?? [a]).filter((m) => !m.local).map((m) => m.host))];
+export const outside = (a) => [...new Set((a.team ?? [a]).filter((m) => !m.local).map((m) => m.host))];
 
 /** O que a pessoa quer, em uma frase, para quem divide e para quem junta. */
 export function goal({ mode, question }) {

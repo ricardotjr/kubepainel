@@ -74,7 +74,7 @@ function body(c, turn, a) {
 /** Quem recebe os dados ainda está ativo e no endereço que a pessoa conferiu? */
 function cleared(c, pick) {
   const agent = resolve([pick], choices())[0];
-  if (!agent) throw new Error(pick.id === CREW ? 'O orquestrador precisa de dois modelos ativos. Confira a equipe em Agentes de IA.' : 'Este agente foi desativado ou removido. Escolha outro modelo e pergunte de novo.');
+  if (!agent) throw new Error(pick.id === CREW ? 'O Orquestrador precisa de dois modelos ativos. Marque quem participa em Agentes de IA.' : 'Este agente foi desativado ou removido. Escolha outro modelo e pergunte de novo.');
   // Um agente que mudou de endereço não recebe dados que foram conferidos para outro.
   if (outside(agent).some((host) => !c.hosts.includes(host))) throw new Error('O endereço deste agente mudou. Faça a pergunta de novo para conferir o envio.');
   return agent;
@@ -122,7 +122,7 @@ async function run(c, turn, a) {
   a.paint?.(); sync(c, turn);
   try {
     const agent = cleared(c, a.agent);
-    if (agent.members) a.reply = await runCrew(c, turn, a, agent, ac.signal);
+    if (agent.team) a.reply = await runCrew(c, turn, a, agent, ac.signal);
     else {
       const { text, model, ms, in: used, out, cut } = await send('ai/ask', { id: agent.id, model: agent.model, mode: a.check ? (turn.mode === 'analisar' ? 'comparar' : 'conferir') : turn.mode, text: body(c, turn, a), question: turn.question || undefined }, ac.signal);
       a.reply = { text, model, ms, in: used, out, cut };
@@ -314,11 +314,11 @@ function choose(anchor, now, onPick) {
     });
     const crew = choices().find((a) => a.id === CREW);
     return [
-      ...(crew ? [{ value: { id: CREW, model: '' }, label: `${crew.name} · divide a pergunta entre ${crew.note}`, search: crew.name, current: now?.id === CREW, extra: () => def.id === CREW && h('span.dim', null, 'padrão') }] : []),
+      ...(crew ? [{ value: { id: CREW, model: '' }, label: `${crew.name} · ${crew.note}`, search: crew.name, current: now?.id === CREW, extra: () => def.id === CREW && h('span.dim', null, 'padrão') }] : []),
       ...rows.flatMap(({ a, names }) => names.map((model) => ({ value: { id: a.id, model }, label: `${a.name} · ${model}`, search: `${a.name} ${model}`, current: !!now && same(now, { id: a.id, model }), extra: () => same(def, { id: a.id, model }) && h('span.dim', null, 'padrão') }))),
       ...rows.flatMap(({ a, got }) => (got.busy ? [note(`Buscando os outros modelos de ${a.name}…`, () => {})] : got.typed ? [note(`${a.name}: para usar outro modelo, digite o nome acima`, () => {})] : got.locked ? [note(`${a.name}: abra o cofre para ver os outros modelos`, () => openVault().catch((e) => toast(e.message)))]
         : got.error ? [note(`${a.name}: não consegui listar os modelos. Clique para tentar de novo. ${got.error}`, () => {})] : [])),
-      ...(crew ? [] : [note('Orquestrador: monte uma equipe com dois modelos ou mais', () => openCrew())]),
+      ...(crew ? [] : [note('Orquestrador: marque dois modelos ou mais', () => openCrew())]),
       ...(typed ? rows.filter(({ names }) => !names.includes(typed)).map(({ a }) => ({ value: { id: a.id, model: typed }, label: `Usar "${typed}" em ${a.name}`, search: typed })) : []),
     ];
   } });
@@ -329,7 +329,7 @@ function choose(anchor, now, onPick) {
 function drawWho(c, on) {
   const def = defaultAgent(), set = (l) => { c.to = choice(l.filter((a, i) => l.findIndex((b) => same(a, b)) === i)); drawFoot(); };
   who.replaceChildren(...on.map((a, i) => h('span.model', null,
-    h('button', { type: 'button', title: `${a.members ? `${signed(a.chief)} coordena. Equipe: ${a.team.map(signed).join(', ')}` : `${a.name} · ${a.model}`}\n${outside(a).join(', ') || 'neste computador'}\nClique para trocar de modelo. A conversa continua.`, ariaHasPopup: 'listbox', onclick: (e) => choose(e.currentTarget, a, (v) => set(on.with(i, v))) }, h('b', null, a.name), h('span', null, a.model || a.note), ' ▾'),
+    h('button', { type: 'button', title: `${a.team ? `Divide a pergunta entre os modelos. ${signed(a.chief)} coordena.` : `${a.name} · ${a.model}`}\n${outside(a).join(', ') || 'neste computador'}\nClique para trocar de modelo. A conversa continua.`, ariaHasPopup: 'listbox', onclick: (e) => choose(e.currentTarget, a, (v) => set(on.with(i, v))) }, h('b', null, a.name), h(a.team ? 'span.names' : 'span', null, a.model || a.note), ' ▾'),
     on.length > 1 && h('button', { type: 'button', ariaLabel: `Tirar ${signed(a)}`, title: 'Tirar da conversa', onclick: () => set(on.toSpliced(i, 1)) }, '✕'))),
   ...(on.length ? [small('+ Comparar', (e) => choose(e.currentTarget, null, (v) => set([...on, v])), 'Perguntar também a outro modelo')] : []),
   ...(on.length === 1 && !same(on[0], def) ? [small('Tornar padrão', () => makeDefault(on[0]).catch((e) => toast(e.message)), 'As conversas novas passam a começar com este modelo')] : []));

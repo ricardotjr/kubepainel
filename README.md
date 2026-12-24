@@ -205,21 +205,28 @@ A chave é a da API, cobrada por uso. Assinaturas como ChatGPT Plus ou Claude Pr
 3. Na primeira pergunta, o painel lê o cluster e mostra o que seria enviado. A janela diz se ele leu o cluster todo ou só os namespaces citados, e permite trocar. Desmarque partes, edite o texto, marque outros modelos se quiser e envie.
 4. Continue perguntando. As próximas perguntas usam os mesmos dados, sem abrir a janela de novo. Ela volta quando o painel lê o cluster outra vez, porque você citou outro namespace ou clicou em **Ler de novo**, e quando entra um agente de um endereço que ainda não recebeu os dados.
 
-**Escolher o modelo:** as conversas novas começam com o modelo padrão, que aparece embaixo do campo de texto.
+**Escolher o modelo:** as conversas novas começam com o Orquestrador, ou com o agente ativo se só houver um. Quem responde aparece embaixo do campo de texto.
 
 - Clique nele para trocar, a qualquer momento da conversa. A lista traz os modelos que cada agente ativo alcança; se o seu não aparecer, digite o nome. O modelo novo recebe os mesmos dados e a conversa até ali.
-- A troca vale só para aquela conversa. **Tornar padrão** faz as próximas começarem com o modelo escolhido. Em **Agentes de IA**, dá para trocar o agente padrão.
+- A troca vale só para aquela conversa. **Tornar padrão** faz as próximas começarem com o modelo escolhido. O botão também está em **Agentes de IA**.
 - **+ Comparar** manda a pergunta também a outro modelo, do mesmo agente ou de outro. Com duas ou mais respostas, um deles pode compará-las. **Expandir** mostra as respostas lado a lado.
 
-**Orquestrador:** com dois modelos ou mais, ele aparece na lista de modelos do chat como mais uma opção.
+**Orquestrador:** com dois modelos ou mais, é ele que começa as conversas novas. Na lista do chat, aparece com o nome dos modelos entre os quais divide a pergunta.
 
 1. Um modelo coordena: lê a pergunta e o começo de cada parte dos dados e divide o trabalho em até 4 tarefas.
-2. Cada tarefa vai para um modelo da equipe, ao mesmo tempo, só com as partes dos dados de que ela precisa.
+2. Cada tarefa vai para um dos modelos, ao mesmo tempo, só com as partes dos dados de que ela precisa.
 3. Quem coordena recebe as respostas, confere com os dados e escreve a resposta final. As tarefas ficam acima dela; clique em uma para ver quem fez e o que respondeu.
 
-- Em **Agentes de IA**, **Montar equipe** escolhe quem coordena, quem participa e no que cada um é bom, como "ler logs". Sem isso, a equipe são todos os agentes ativos, e o padrão coordena.
-- O mesmo agente pode entrar mais de uma vez, com modelos diferentes. Assim, uma chave só já basta.
+Escolher os modelos:
+
+- Marque **Participa do Orquestrador** em cada agente, na lista de **Agentes de IA** ou no cadastro dele. O limite é de 4 modelos, e a lista mostra quantos já foram marcados.
+- Se nenhum agente ativo estiver marcado, o painel sorteia até 4 entre os ativos e deixa as caixas marcadas. Acontece também quando você desmarca ou desativa todos. Com um só marcado não há sorteio: marque outro para o Orquestrador voltar ao chat.
+- **Ajustar** define quem coordena e no que cada modelo é bom, como "ler logs". Ali o mesmo agente pode entrar mais de uma vez, com modelos diferentes; assim, uma chave só já basta. **Sortear** escolhe de novo.
+
+Bom saber:
+
 - São até 6 pedidos por pergunta, então custa mais e demora mais do que um modelo só. Vale para perguntas amplas; para as simples, quem coordena pode responder sozinho.
+- Para começar as conversas com um modelo só, use **Tornar padrão** nele.
 - Se um modelo falhar, a resposta sai com o que os outros fizeram, e a tarefa mostra o motivo. Depois de cancelar ou de um erro, **Tentar de novo** só refaz o que faltou.
 
 **Tipos de análise:**
@@ -254,7 +261,7 @@ O que sai do computador:
 
 - Só o texto mostrado na janela, que você pode editar, e a sua pergunta. Em um incidente: o problema, a evidência, o consumo, o fim do log, a linha do tempo e os outros problemas. Em uma análise: as partes marcadas, como manifesto, pods, eventos, consumo, log, rede e permissões. Nas perguntas seguintes, vão de novo o texto e a conversa até ali. Um modelo que não respondeu uma pergunta recebe as respostas dos outros, com o nome de quem respondeu.
 - Trocar de modelo no mesmo endereço não abre a conferência de novo. Em serviços que reúnem modelos de várias empresas, como OpenRouter e LiteLLM, a troca pode mandar os dados para outra empresa.
-- No Orquestrador, os dados vão para os provedores de toda a equipe. A janela de conferência lista os endereços e, se a equipe ganhar um novo no meio da conversa, ela abre de novo.
+- No Orquestrador, os dados vão para os provedores de todos os modelos marcados, inclusive os que entraram por sorteio. A janela de conferência lista os endereços e, se surgir um novo no meio da conversa, ela abre de novo.
 - Abrir a lista de modelos pergunta ao provedor quais a sua chave alcança. Nada do cluster vai nesse pedido.
 - O nome do cluster não vai, mas alguns provedores, como o GKE, o colocam no nome dos nós. Nomes de namespaces, pods, serviços e nós vão, e também variáveis de ambiente e o conteúdo de um ConfigMap analisado, menos o que parecer credencial.
 - Ao analisar um Secret, os valores são trocados por marcas antes de o texto ser montado. Se uma aplicação escreveu um segredo no log, ele depende da busca automática abaixo.
@@ -399,7 +406,7 @@ O app instalado usa a porta 47070, então pode ficar aberto junto com o `npm run
 | `public/usage.js` | contas do consumo e avisos (usadas também pelo servidor) |
 | `public/chat.js`, `public/topics.js` | chat com IA, histórico e tipos de análise |
 | `public/talk.js` | quem responde em cada conversa e o contexto que cada modelo recebe |
-| `public/crew.js` | Orquestrador: monta a equipe, lê a divisão e prepara o texto de cada etapa |
+| `public/crew.js` | Orquestrador: reúne os modelos marcados, lê a divisão e prepara o texto de cada etapa |
 | `public/ai.js`, `public/markdown.js` | cadastro dos agentes, conferência do envio e leitura do Markdown |
 | `public/brief.js` | texto enviado à IA e ocultação de dados sensíveis |
 | `public/logview.js`, `public/filter.js` | tela de logs e linguagem de filtro |
