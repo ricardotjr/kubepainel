@@ -1,5 +1,8 @@
 # kubepainel
 
+[![CI](https://github.com/ricardotjr/kubepainel/actions/workflows/ci.yml/badge.svg)](https://github.com/ricardotjr/kubepainel/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ricardotjr/kubepainel)](https://github.com/ricardotjr/kubepainel/releases/latest)
+
 Painel local para consultar, criar e editar recursos em clusters Kubernetes pelo navegador, para investigar incidentes neles e, se você quiser, pedir análises a agentes de IA. Usa os kubeconfigs de `~/.kube` e instala o `kubectl` se a máquina não tiver. Não tem dependências npm.
 
 ## Gerar os apps
