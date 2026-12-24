@@ -1,16 +1,16 @@
 {
-  "c405e90": { "itens": ["ao abrir, a lista já vem posicionada e marcada no item selecionado", "o destaque se mantém mesmo quando a lista é recarregada"] },
-  "685f2ab": { "itens": ["uma barra no topo avisa quando o código do servidor mudou e ele ainda não foi reiniciado", "explica como reiniciar pelo terminal e pelo app"] },
-  "cc80f0d": { "itens": ["o + deixa de oferecer uma lista de tipos e abre direto o formulário do tipo na tela", "o servidor recusa YAML de outro tipo"] },
-  "1712ae1": { "itens": ["o namespace do formulário é o que está selecionado no topo", "com \"Todos os namespaces\", um alerta pede para escolher um antes de criar"] },
-  "5b27ea5": { "itens": ["labels e annotations ficam em uma seção própria, igual para todos os tipos"] },
-  "50d90dc": { "itens": ["argumentos do container ao lado do comando", "campos reunidos em grupos por assunto, como container, rede e saúde e recursos"] },
-  "44f19a4": { "itens": ["as três verificações de saúde do container podem ser configuradas no formulário, em rede e saúde", "cada uma tem seus próprios intervalos e limites"] },
-  "5d8f936": { "itens": ["no Windows, o acesso ao cluster usa uma porta local protegida por um segredo sorteado, no lugar do socket Unix", "caminhos de kubeconfig com letra de unidade, como `C:\\`, passam a funcionar", "nenhuma janela preta do `kubectl` aparece"] },
-  "9b099f7": { "itens": ["janela nativa com WebView2, que já vem no Windows 11 e em quase todo Windows 10", "Node embutido, com checksum conferido", "avisa antes de fechar com port-forward aberto ou alteração pendente, e pode continuar em segundo plano"] },
-  "39416ed": { "itens": ["testes, geração e conferência dos apps nos servidores do GitHub", "app do Mac para chip Apple e para Intel, sem precisar de um Mac"] },
-  "ddfdb1c": { "itens": ["o Node embutido passa da 24.14.0 para a 24.24.0, que reúne seis atualizações de segurança", "o app do Mac passa a levar o Node oficial, e não o instalado na máquina", "as actions usadas na publicação ficam fixadas pelo hash do commit"] },
-  "7543d88": {
+  "45efb2f": { "itens": ["ao abrir, a lista já vem posicionada e marcada no item selecionado", "o destaque se mantém mesmo quando a lista é recarregada"] },
+  "c372409": { "itens": ["uma barra no topo avisa quando o código do servidor mudou e ele ainda não foi reiniciado", "explica como reiniciar pelo terminal e pelo app"] },
+  "f3cc5f6": { "itens": ["o + deixa de oferecer uma lista de tipos e abre direto o formulário do tipo na tela", "o servidor recusa YAML de outro tipo"] },
+  "4632c7f": { "itens": ["o namespace do formulário é o que está selecionado no topo", "com \"Todos os namespaces\", um alerta pede para escolher um antes de criar"] },
+  "b35c708": { "itens": ["labels e annotations ficam em uma seção própria, igual para todos os tipos"] },
+  "8adbc70": { "itens": ["argumentos do container ao lado do comando", "campos reunidos em grupos por assunto, como container, rede e saúde e recursos"] },
+  "585bc41": { "itens": ["as três verificações de saúde do container podem ser configuradas no formulário, em rede e saúde", "cada uma tem seus próprios intervalos e limites"] },
+  "f83db06": { "itens": ["no Windows, o acesso ao cluster usa uma porta local protegida por um segredo sorteado, no lugar do socket Unix", "caminhos de kubeconfig com letra de unidade, como `C:\\`, passam a funcionar", "nenhuma janela preta do `kubectl` aparece"] },
+  "75d7483": { "itens": ["janela nativa com WebView2, que já vem no Windows 11 e em quase todo Windows 10", "Node embutido, com checksum conferido", "avisa antes de fechar com port-forward aberto ou alteração pendente, e pode continuar em segundo plano"] },
+  "4fa93de": { "itens": ["testes, geração e conferência dos apps nos servidores do GitHub", "app do Mac para chip Apple e para Intel, sem precisar de um Mac"] },
+  "8a75286": { "itens": ["o Node embutido passa da 24.14.0 para a 24.24.0, que reúne seis atualizações de segurança", "o app do Mac passa a levar o Node oficial, e não o instalado na máquina", "as actions usadas na publicação ficam fixadas pelo hash do commit"] },
+  "46324c4": {
     "tipo": "sec",
     "itens": [
       "**chave de acesso:** o painel só responde a quem abriu o link da execução atual; antes, outro usuário ou programa do computador podia ler Secrets e alterar clusters",
@@ -26,6 +26,6 @@
       "se o servidor não responder ao encerrar, os apps perguntam antes de fechar"
     ]
   },
-  "c64d692": { "itens": ["`npm run build:windows` funciona no Mac", "se o .NET SDK não estiver instalado, o script baixa o oficial, confere o checksum e não instala nada no sistema"] },
-  "4dbf37e": { "itens": ["os apps deixam de ser gerados a cada push", "a versão dos apps passa a ser a da release, e não a do `package.json`"] }
+  "6e279b8": { "itens": ["`npm run build:windows` funciona no Mac", "se o .NET SDK não estiver instalado, o script baixa o oficial, confere o checksum e não instala nada no sistema"] },
+  "9d6b927": { "itens": ["os apps deixam de ser gerados a cada push", "a versão dos apps passa a ser a da release, e não a do `package.json`"] }
 }
