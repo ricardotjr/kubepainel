@@ -161,7 +161,7 @@ jobs:
         with: { name: changelog, path: . }
       - name: Criar a release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: v${{ needs.preparar.outputs.versao }}
         run: |
