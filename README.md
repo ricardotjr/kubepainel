@@ -455,4 +455,5 @@ Os apps levam um Node próprio, baixado de nodejs.org e conferido por checksum. 
 - [Guia de contribuição](CONTRIBUTING.md)
 - [Código de conduta](CODE_OF_CONDUCT.md)
 - [Política de segurança](SECURITY.md)
+- [Declaração de acessibilidade](ACCESSIBILITY.md)
 - Distribuído sob a licença [Apache-2.0](LICENSE).
