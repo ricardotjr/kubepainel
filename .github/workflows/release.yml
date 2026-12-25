@@ -69,7 +69,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24.24.0 }
       - run: npm pkg set "version=${{ needs.preparar.outputs.versao }}"
-      - run: command -v kubectl || brew install kubernetes-cli
+      - name: Instalar kubectl (binário oficial)
+        run: |
+          if ! command -v kubectl >/dev/null 2>&1; then
+            ARCH="$( [ "$(uname -m)" = "arm64" ] && echo "arm64" || echo "amd64" )"
+            VER="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"
+            curl -fsSL "https://dl.k8s.io/release/${VER}/bin/darwin/${ARCH}/kubectl" -o kubectl
+            sudo mkdir -p /usr/local/bin
+            sudo install -m 0755 kubectl /usr/local/bin/kubectl
+            rm -f kubectl
+          fi
+          kubectl version --client
       - run: npm test
       - name: Conferir a instalação do kubectl
         run: node test/kubectl-oficial.mjs
